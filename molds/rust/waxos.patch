@@ -1,0 +1,1031 @@
+--- a/compiler/rustc/build.rs
++++ b/compiler/rustc/build.rs
+@@ -11,6 +11,12 @@
+         // Avoid rerunning the build script every time.
+         println!("cargo:rerun-if-changed=build.rs");
+     }
++    if Ok("wasi") == target_os.as_deref() {
++        // all the memory there can be, & a deep stack for the first thread, which traps when it's too deep
++        for arg in ["--max-memory=4294967296", "-zstack-size=8388608", "--stack-first"] {
++            println!("cargo:rustc-link-arg-bins={arg}");
++        }
++    }
+ }
+ 
+ // Add a manifest file to rustc.exe.
+--- a/compiler/rustc_codegen_llvm/src/lib.rs
++++ b/compiler/rustc_codegen_llvm/src/lib.rs
+@@ -32,6 +32,8 @@
+ mod declare;
+ mod diagnostics;
+ mod intrinsic;
++#[cfg(not(any(unix, windows)))]
++mod libloading;
+ mod llvm;
+ mod llvm_util;
+ mod macros;
+--- a/compiler/rustc_codegen_llvm/src/libloading.rs
++++ b/compiler/rustc_codegen_llvm/src/libloading.rs
+@@ -0,0 +1,37 @@
++//! Stands in for the `libloading` crate where there are no dynamic libraries.
++
++use std::ffi::c_void;
++use std::marker::PhantomData;
++use std::ops::Deref;
++use std::path::Path;
++
++#[derive(Debug)]
++pub(crate) struct Error;
++
++pub(crate) struct Library(!);
++
++pub(crate) struct Symbol<'a, T>(!, PhantomData<&'a T>);
++
++impl Library {
++    pub(crate) unsafe fn new(_: impl AsRef<Path>) -> Result<Self, Error> {
++        Err(Error)
++    }
++
++    pub(crate) unsafe fn get<T>(&self, _: &[u8]) -> Result<Symbol<'_, T>, Error> {
++        self.0
++    }
++}
++
++impl<T> Symbol<'_, T> {
++    pub(crate) fn try_as_raw_ptr(self) -> Option<*mut c_void> {
++        self.0
++    }
++}
++
++impl<T> Deref for Symbol<'_, T> {
++    type Target = T;
++
++    fn deref(&self) -> &T {
++        self.0
++    }
++}
+--- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
+@@ -105,6 +105,8 @@
+     use rustc_span::bug;
+ 
+     use super::{CConcreteType, CTypeTreeRef, Context};
++    #[cfg(not(any(unix, windows)))]
++    use crate::libloading;
+     use crate::llvm::{self, EnzymeTypeTree};
+ 
+     type EnzymeSetCLBoolFn = unsafe extern "C" fn(*mut c_void, u8);
+--- a/compiler/rustc_codegen_llvm/src/llvm/offload_ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/offload_ffi.rs
+@@ -11,6 +11,8 @@
+ use rustc_session::config::host_tuple;
+ use rustc_session::filesearch;
+ 
++#[cfg(not(any(unix, windows)))]
++use crate::libloading;
+ use crate::llvm;
+ 
+ pub(crate) struct RustOffloadWrapper {
+--- a/compiler/rustc_driver/Cargo.toml
++++ b/compiler/rustc_driver/Cargo.toml
+@@ -4,7 +4,7 @@
+ edition = "2024"
+ 
+ [lib]
+-crate-type = ["dylib"]
++crate-type = ["lib", "dylib"]
+ 
+ [dependencies]
+ # tidy-alphabetical-start
+--- a/compiler/rustc_llvm/build.rs
++++ b/compiler/rustc_llvm/build.rs
+@@ -490,6 +490,7 @@
+         || target.contains("windows-gnullvm")
+         || target.contains("aix")
+         || target.contains("ohos")
++        || target.contains("wasi")
+     {
+         "c++"
+     } else if target.contains("netbsd") && llvm_static_stdcpp.is_some() {
+@@ -527,6 +528,16 @@
+         }
+     }
+ 
++    if target.contains("wasi") {
++        let sdk = tracked_env_var_os("WASI_SDK_PATH").expect("WASI_SDK_PATH was not set");
++        let libs = PathBuf::from(sdk).join("share/wasi-sysroot/lib").join(&target);
++        println!("cargo:rustc-link-search=native={}", libs.join("noeh").display());
++        println!("cargo:rustc-link-search=native={}", libs.display());
++        println!("cargo:rustc-link-lib=c++abi");
++        println!("cargo:rustc-link-lib=wasi-emulated-mman");
++        println!("cargo:rustc-link-lib=dl");
++    }
++
+     // libc++abi and libunwind have to be specified explicitly on AIX.
+     if target.contains("aix") {
+         println!("cargo:rustc-link-lib=c++abi");
+--- a/compiler/rustc_metadata/src/host_dylib.rs
++++ b/compiler/rustc_metadata/src/host_dylib.rs
+@@ -1,7 +1,10 @@
++#[cfg(any(unix, windows))]
+ use std::error::Error;
+ use std::path::Path;
++#[cfg(any(unix, windows))]
+ use std::time::Duration;
+ 
++#[cfg(any(unix, windows))]
+ use rustc_fs_util::try_canonicalize;
+ use rustc_proc_macro::bridge::client::Client as ProcMacroClient;
+ use rustc_session::StableCrateId;
+@@ -9,10 +12,12 @@
+ 
+ use crate::locator::CrateError;
+ 
++#[cfg(any(unix, windows))]
+ fn format_dlopen_err(e: &(dyn std::error::Error + 'static)) -> String {
+     e.sources().map(|e| format!(": {e}")).collect()
+ }
+ 
++#[cfg(any(unix, windows))]
+ fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Error> {
+     #[cfg(target_os = "aix")]
+     if let Some(ext) = path.extension()
+@@ -40,6 +45,7 @@
+ // proc-macro DLL with `Error::LoadLibraryExW`. It is suspected that something in the
+ // system still holds a lock on the file, so we retry a few times before calling it
+ // an error.
++#[cfg(any(unix, windows))]
+ fn load_dylib(path: &Path, max_attempts: usize) -> Result<libloading::Library, String> {
+     assert!(max_attempts > 0);
+ 
+@@ -103,6 +109,7 @@
+     }
+ }
+ 
++#[cfg(any(unix, windows))]
+ pub unsafe fn load_symbol_from_dylib<T: Copy>(
+     path: &Path,
+     sym_name: &str,
+@@ -123,6 +130,15 @@
+     Ok(*sym)
+ }
+ 
++// wasm has no dynamic libraries
++#[cfg(not(any(unix, windows)))]
++pub unsafe fn load_symbol_from_dylib<T: Copy>(
++    path: &Path,
++    _sym_name: &str,
++) -> Result<T, DylibError> {
++    Err(DylibError::DlOpen(path.display().to_string(), ": a wasm rustc can't load it".to_string()))
++}
++
+ pub(crate) fn dlsym_proc_macros(
+     path: &Path,
+     stable_crate_id: StableCrateId,
+--- a/compiler/rustc_session/src/config.rs
++++ b/compiler/rustc_session/src/config.rs
+@@ -2570,6 +2570,8 @@
+             })
+         }
+         Some(target) => TargetTuple::TargetTuple(target),
++        // rustc itself is for wasm32-wasip1-threads there, whose programs don't run until they're adapted
++        _ if cfg!(target_os = "wasi") => TargetTuple::from_tuple("wasm32-wasip1"),
+         _ => TargetTuple::from_tuple(host_tuple()),
+     }
+ }
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -341,6 +341,14 @@
+         rustlib_path.exists().then_some(p)
+     }
+ 
++    // all of rustc is one file, bin/rustc
++    #[cfg(target_os = "wasi")]
++    if let Some(sysroot) =
++        env::current_exe().ok().and_then(|p| p.parent()?.parent().map(|p| p.to_path_buf()))
++    {
++        return sysroot;
++    }
++
+     from_env_args_next()
+         .unwrap_or_else(|| default_from_rustc_driver_dll().expect("Failed finding sysroot"))
+ }
+--- a/library/std/src/sys/backtrace.rs
++++ b/library/std/src/sys/backtrace.rs
+@@ -53,8 +53,9 @@
+ /// This function is not Sync. The caller must hold a mutex lock, or there must be only one thread in the program.
+ unsafe fn _print_fmt(fmt: &mut fmt::Formatter<'_>, print_fmt: PrintFmt) -> fmt::Result {
+     // Always 'fail' to get the cwd when running under Miri -
+-    // this allows Miri to display backtraces in isolation mode
+-    let cwd = if !cfg!(miri) { env::current_dir().ok() } else { None };
++    // this allows Miri to display backtraces in isolation mode.
++    // Nor on WASI, as then each program would import waxos' getcwd
++    let cwd = if !cfg!(any(miri, target_os = "wasi")) { env::current_dir().ok() } else { None };
+ 
+     let mut print_path = move |fmt: &mut fmt::Formatter<'_>, bows: BytesOrWideString<'_>| {
+         output_filename(fmt, bows, print_fmt, cwd.as_ref())
+--- a/library/std/src/sys/fs/unix.rs
++++ b/library/std/src/sys/fs/unix.rs
+@@ -713,6 +713,11 @@
+ 
+ impl FilePermissions {
+     pub fn readonly(&self) -> bool {
++        // WASI doesn't say who may do what
++        #[cfg(target_os = "wasi")]
++        if self.mode & 0o777 == 0 {
++            return false;
++        }
+         // check if any class (owner, group, others) has write permission
+         self.mode & 0o222 == 0
+     }
+--- a/library/std/src/sys/pal/wasi/mod.rs
++++ b/library/std/src/sys/pal/wasi/mod.rs
+@@ -10,6 +10,8 @@
+ pub mod stack_overflow;
+ #[path = "../unix/time.rs"]
+ pub mod time;
++#[cfg(target_env = "p1")]
++pub mod waxos;
+ 
+ #[cfg(not(target_env = "p1"))]
+ mod cabi_realloc;
+--- a/library/std/src/sys/pal/wasi/waxos.rs
++++ b/library/std/src/sys/pal/wasi/waxos.rs
+@@ -0,0 +1,40 @@
++//! What waxos has & WASI doesn't. Programs only import what they use of it.
++//! All give an errno, with WASI's own numbers.
++
++use crate::ffi::OsString;
++use crate::io;
++use crate::os::wasi::ffi::OsStringExt;
++use crate::path::PathBuf;
++
++#[link(wasm_import_module = "waxos")]
++unsafe extern "C" {
++    fn getcwd(buf: *mut u8, len: usize, n: *mut usize) -> i32;
++    pub fn spawn(
++        argv: *const u8,
++        argv_len: usize,
++        env: *const u8,
++        env_len: isize,
++        fds: *const [i32; 2],
++        nfds: usize,
++        pid: *mut i32,
++    ) -> i32;
++    pub fn arg0(s: *const u8, len: usize) -> i32;
++    pub fn wait(pid: i32, how: i32, res: *mut [i32; 3]) -> i32;
++    pub fn kill(pid: i32, sig: i32) -> i32;
++    pub fn pipe(fds: *mut [i32; 2]) -> i32;
++    pub fn getpid() -> i32;
++    pub fn signal(sig: i32, how: i32) -> i32;
++}
++
++pub fn check(errno: i32) -> io::Result<()> {
++    if errno == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(errno)) }
++}
++
++/// The dir the program was started in. wasi-libc takes that to be `/`.
++pub fn started_in() -> io::Result<PathBuf> {
++    let mut buf = vec![0; 4096];
++    let mut n = 0;
++    check(unsafe { getcwd(buf.as_mut_ptr(), buf.len(), &mut n) })?;
++    buf.truncate(n);
++    Ok(PathBuf::from(OsString::from_vec(buf)))
++}
+--- a/library/std/src/sys/paths/mod.rs
++++ b/library/std/src/sys/paths/mod.rs
+@@ -48,8 +48,17 @@
+         mod unsupported;
+         mod imp {
+             pub use super::unsupported::{
+-                JoinPathsError, SplitPaths, SplitPathsRef, current_exe, home_dir, join_paths,
+-                split_paths, split_paths_ref,
++                home_dir,
++            };
++            #[cfg(not(target_env = "p1"))]
++            pub use super::unsupported::{
++                JoinPathsError, SplitPaths, SplitPathsRef, current_exe, join_paths, split_paths,
++                split_paths_ref,
++            };
++            #[cfg(target_env = "p1")]
++            pub use super::wasi::p1::{
++                JoinPathsError, SplitPaths, SplitPathsRef, current_exe, join_paths, split_paths,
++                split_paths_ref,
+             };
+             pub use super::wasi::{chdir, getcwd, temp_dir};
+         }
+--- a/library/std/src/sys/paths/wasi.rs
++++ b/library/std/src/sys/paths/wasi.rs
+@@ -41,5 +41,142 @@
+ }
+ 
+ pub fn temp_dir() -> PathBuf {
+-    panic!("not supported by WASI yet")
++    crate::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
++}
++
++/// What only waxos can do
++#[cfg(target_env = "p1")]
++pub mod p1 {
++    use crate::ffi::{OsStr, OsString};
++    use crate::os::wasi::prelude::*;
++    use crate::path::{Path, PathBuf};
++    use crate::sys::pal::waxos;
++    use crate::{fmt, io, iter, slice};
++
++    const PATH_SEPARATOR: u8 = b':';
++
++    // This can't just be `impl Iterator` because that requires `'a` to be live on
++    // drop (see #146045).
++    pub type SplitPaths<'a> = iter::Map<
++        slice::Split<'a, u8, impl FnMut(&u8) -> bool + 'static>,
++        impl FnMut(&[u8]) -> PathBuf + 'static,
++    >;
++
++    #[define_opaque(SplitPaths)]
++    pub fn split_paths(unparsed: &OsStr) -> SplitPaths<'_> {
++        fn is_separator(&b: &u8) -> bool {
++            b == PATH_SEPARATOR
++        }
++
++        fn into_pathbuf(part: &[u8]) -> PathBuf {
++            PathBuf::from(OsStr::from_bytes(part))
++        }
++
++        unparsed.as_bytes().split(is_separator).map(into_pathbuf)
++    }
++
++    pub type SplitPathsRef<'a> = iter::Map<
++        slice::Split<'a, u8, impl FnMut(&u8) -> bool + 'static>,
++        impl FnMut(&[u8]) -> &'_ Path + 'static,
++    >;
++
++    pub fn split_paths_ref(unparsed: &OsStr) -> Option<SplitPathsRef<'_>> {
++        #[define_opaque(SplitPathsRef)]
++        fn split_paths_ref(unparsed: &OsStr) -> SplitPathsRef<'_> {
++            fn is_separator(&b: &u8) -> bool {
++                b == PATH_SEPARATOR
++            }
++
++            fn into_path(part: &[u8]) -> &Path {
++                Path::new(OsStr::from_bytes(part))
++            }
++
++            unparsed.as_bytes().split(is_separator).map(into_path)
++        }
++
++        Some(split_paths_ref(unparsed))
++    }
++
++    #[derive(Debug)]
++    pub struct JoinPathsError;
++
++    pub fn join_paths<I, T>(paths: I) -> Result<OsString, JoinPathsError>
++    where
++        I: Iterator<Item = T>,
++        T: AsRef<OsStr>,
++    {
++        let mut joined = Vec::new();
++
++        for (i, path) in paths.enumerate() {
++            let path = path.as_ref().as_bytes();
++            if i > 0 {
++                joined.push(PATH_SEPARATOR)
++            }
++            if path.contains(&PATH_SEPARATOR) {
++                return Err(JoinPathsError);
++            }
++            joined.extend_from_slice(path);
++        }
++        Ok(OsStringExt::from_vec(joined))
++    }
++
++    impl fmt::Display for JoinPathsError {
++        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++            write!(f, "path segment contains separator `{}`", char::from(PATH_SEPARATOR))
++        }
++    }
++
++    impl crate::error::Error for JoinPathsError {}
++
++    #[cfg(target_os = "aix")]
++    pub fn current_exe() -> io::Result<PathBuf> {
++        #[cfg(test)]
++        use realstd::env;
++
++        #[cfg(not(test))]
++        use crate::env;
++        use crate::io;
++
++        let exe_path = env::args().next().ok_or(io::const_error!(
++            io::ErrorKind::NotFound,
++            "an executable path was not found because no arguments were provided through argv",
++        ))?;
++        let path = PathBuf::from(exe_path);
++        if path.is_absolute() {
++            return path.canonicalize();
++        }
++        // Search PWD to infer current_exe.
++        if let Some(pstr) = path.to_str()
++            && pstr.contains("/")
++        {
++            return getcwd().map(|cwd| cwd.join(path))?.canonicalize();
++        }
++        // Search PATH to infer current_exe.
++        if let Some(p) = env::var_os(OsStr::from_bytes("PATH".as_bytes())) {
++            for search_path in split_paths(&p) {
++                let pb = search_path.join(&path);
++                if pb.is_file()
++                    && let Ok(metadata) = crate::fs::metadata(&pb)
++                    && metadata.permissions().mode() & 0o111 != 0
++                {
++                    return pb.canonicalize();
++                }
++            }
++        }
++        Err(io::const_error!(io::ErrorKind::NotFound, "an executable path was not found"))
++    }
++
++    /// The first word a program gets is the path it was started by, or a name that was looked for in `PATH`.
++    pub fn current_exe() -> io::Result<PathBuf> {
++        let none = || io::const_error!(io::ErrorKind::NotFound, "the program's path isn't known");
++        let name = PathBuf::from(crate::env::args_os().next().ok_or_else(none)?);
++        let home = waxos::started_in()?;
++        if name.as_os_str().as_bytes().contains(&b'/') {
++            return Ok(home.join(name));
++        }
++        crate::env::split_paths(&crate::env::var_os("PATH").unwrap_or_default())
++            .map(|dir| home.join(dir).join(&name))
++            .find(|p| Path::is_file(p))
++            .ok_or_else(none)
++    }
+ }
+--- a/library/std/src/sys/pipe/mod.rs
++++ b/library/std/src/sys/pipe/mod.rs
+@@ -13,6 +13,10 @@
+         mod motor;
+         pub use motor::{Pipe, pipe};
+     }
++    all(target_os = "wasi", target_env = "p1") => {
++        mod waxos;
++        pub use waxos::{Pipe, pipe};
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::{Pipe, pipe};
+--- a/library/std/src/sys/pipe/waxos.rs
++++ b/library/std/src/sys/pipe/waxos.rs
+@@ -0,0 +1,15 @@
++use crate::io;
++use crate::os::fd::FromRawFd;
++use crate::sys::fd::FileDesc;
++use crate::sys::pal::waxos;
++
++pub type Pipe = FileDesc;
++
++pub fn pipe() -> io::Result<(Pipe, Pipe)> {
++    let mut fds = [0; 2];
++    // a program only gets the fds it's given, so nothing has to be closed when one starts
++    waxos::check(unsafe { waxos::pipe(&mut fds) })?;
++    // a write to a pipe nobody reads is to be an error, as on Unix. Caught, SIGPIPE doesn't end the program
++    unsafe { waxos::signal(13, 2) };
++    unsafe { Ok((Pipe::from_raw_fd(fds[0]), Pipe::from_raw_fd(fds[1]))) }
++}
+--- a/library/std/src/sys/process/mod.rs
++++ b/library/std/src/sys/process/mod.rs
+@@ -15,6 +15,10 @@
+         mod motor;
+         use motor as imp;
+     }
++    all(target_os = "wasi", target_env = "p1") => {
++        mod waxos;
++        use waxos as imp;
++    }
+     _ => {
+         mod unsupported;
+         use unsupported as imp;
+@@ -49,7 +53,8 @@
+             target_os = "l4re"
+         ))
+     ),
+-    target_os = "windows"
++    target_os = "windows",
++    all(target_os = "wasi", target_env = "p1")
+ ))]
+ pub fn output(cmd: &mut Command) -> crate::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+     let (mut process, mut pipes) = cmd.spawn(Stdio::MakePipe, false)?;
+@@ -87,6 +92,7 @@
+             target_os = "l4re"
+         ))
+     ),
+-    target_os = "windows"
++    target_os = "windows",
++    all(target_os = "wasi", target_env = "p1")
+ )))]
+ pub use imp::output;
+--- a/library/std/src/sys/process/waxos.rs
++++ b/library/std/src/sys/process/waxos.rs
+@@ -0,0 +1,468 @@
++use super::env::{CommandEnv, CommandEnvs, CommandResolvedEnvs};
++pub use crate::ffi::OsString as EnvKey;
++use crate::ffi::{OsStr, OsString};
++use crate::num::NonZero;
++use crate::os::fd::{AsRawFd, RawFd};
++use crate::os::wasi::ffi::OsStrExt;
++use crate::path::{Path, PathBuf};
++use crate::process::StdioPipes;
++use crate::sys::fs::File;
++use crate::sys::pal::waxos;
++use crate::sys::pipe::pipe;
++use crate::{fmt, io};
++
++////////////////////////////////////////////////////////////////////////////////
++// Command
++////////////////////////////////////////////////////////////////////////////////
++
++pub struct Command {
++    program: OsString,
++    args: Vec<OsString>,
++    env: CommandEnv,
++
++    cwd: Option<OsString>,
++    stdin: Option<Stdio>,
++    stdout: Option<Stdio>,
++    stderr: Option<Stdio>,
++}
++
++#[derive(Debug)]
++pub enum Stdio {
++    Inherit,
++    Null,
++    MakePipe,
++    ParentStdout,
++    ParentStderr,
++    InheritFile(File),
++    Pipe(ChildPipe),
++}
++
++impl Command {
++    pub fn new(program: &OsStr) -> Command {
++        Command {
++            program: program.to_owned(),
++            args: vec![program.to_owned()],
++            env: Default::default(),
++            cwd: None,
++            stdin: None,
++            stdout: None,
++            stderr: None,
++        }
++    }
++
++    pub fn arg(&mut self, arg: &OsStr) {
++        self.args.push(arg.to_owned());
++    }
++
++    pub fn env_mut(&mut self) -> &mut CommandEnv {
++        &mut self.env
++    }
++
++    pub fn cwd(&mut self, dir: &OsStr) {
++        self.cwd = Some(dir.to_owned());
++    }
++
++    pub fn stdin(&mut self, stdin: Stdio) {
++        self.stdin = Some(stdin);
++    }
++
++    pub fn stdout(&mut self, stdout: Stdio) {
++        self.stdout = Some(stdout);
++    }
++
++    pub fn stderr(&mut self, stderr: Stdio) {
++        self.stderr = Some(stderr);
++    }
++
++    pub fn get_program(&self) -> &OsStr {
++        &self.program
++    }
++
++    pub fn get_args(&self) -> CommandArgs<'_> {
++        let mut iter = self.args.iter();
++        iter.next();
++        CommandArgs { iter }
++    }
++
++    pub fn get_envs(&self) -> CommandEnvs<'_> {
++        self.env.iter()
++    }
++
++    pub fn get_env_clear(&self) -> bool {
++        self.env.does_clear()
++    }
++
++    pub fn get_resolved_envs(&self) -> CommandResolvedEnvs {
++        CommandResolvedEnvs::new(self.env.capture())
++    }
++
++    pub fn get_current_dir(&self) -> Option<&Path> {
++        self.cwd.as_ref().map(|cs| Path::new(cs))
++    }
++
++    /// Where the program is. As on Unix, a name with no `/` is looked for in the `PATH` it's to have
++    fn locate(&self, path: Option<&OsStr>) -> io::Result<PathBuf> {
++        if self.program.as_bytes().contains(&b'/') {
++            return Ok(PathBuf::from(&self.program));
++        }
++        crate::env::split_paths(path.unwrap_or(OsStr::new("/bin")))
++            .map(|dir| if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir })
++            .map(|dir| dir.join(&self.program))
++            .find(|p| p.is_file())
++            .ok_or(io::const_error!(io::ErrorKind::NotFound, "no such program"))
++    }
++
++    pub fn spawn(
++        &mut self,
++        default: Stdio,
++        needs_stdin: bool,
++    ) -> io::Result<(Process, StdioPipes)> {
++        let env = self.env.capture_if_changed();
++        let path = match &env {
++            Some(env) => env.get(OsStr::new("PATH")).cloned(),
++            None => crate::env::var_os("PATH"),
++        };
++        // each word with its 0. The first is the path of what's started
++        let mut argv = Vec::new();
++        let mut add = |to: &mut Vec<u8>, word: &[&[u8]]| {
++            for part in word {
++                if part.contains(&0) {
++                    return Err(io::const_error!(io::ErrorKind::InvalidInput, "nul byte found in provided data"));
++                }
++                to.extend_from_slice(part);
++            }
++            to.push(0);
++            Ok(())
++        };
++        add(&mut argv, &[self.locate(path.as_deref())?.as_os_str().as_bytes()])?;
++        for arg in &self.args[1..] {
++            add(&mut argv, &[arg.as_bytes()])?;
++        }
++        let mut envp = Vec::new();
++        for (k, v) in env.iter().flatten() {
++            add(&mut envp, &[k.as_bytes(), b"=", v.as_bytes()])?;
++        }
++
++        // pairs of the fd it gets & ours. What's in opened is closed here once it has started
++        let mut fds: Vec<[i32; 2]> = Vec::new();
++        let mut opened: Vec<ChildPipe> = Vec::new();
++        let mut files: Vec<crate::fs::File> = Vec::new();
++        // wasi-libc keeps the current dir itself, so waxos has to be told
++        let moved = crate::sys::paths::getcwd()?;
++        let dir = match &self.cwd {
++            Some(dir) => moved.join(dir),
++            None => moved,
++        };
++        let dir = crate::fs::File::open(dir)?;
++        fds.push([-1, dir.as_raw_fd()]);
++        files.push(dir);
++        let mut pipes = StdioPipes { stdin: None, stdout: None, stderr: None };
++        let null = Stdio::Null;
++        let default_in = if needs_stdin { &default } else { &null };
++        for (fd, how) in [
++            (0, self.stdin.as_ref().unwrap_or(default_in)),
++            (1, self.stdout.as_ref().unwrap_or(&default)),
++            (2, self.stderr.as_ref().unwrap_or(&default)),
++        ] {
++            let ours: RawFd = match how {
++                Stdio::Inherit => fd,
++                Stdio::ParentStdout => 1,
++                Stdio::ParentStderr => 2,
++                Stdio::InheritFile(f) => f.as_raw_fd(),
++                Stdio::Pipe(p) => p.as_raw_fd(),
++                Stdio::Null => {
++                    let f = crate::fs::OpenOptions::new().read(fd == 0).write(fd != 0).open("/dev/null")?;
++                    files.push(f);
++                    files[files.len() - 1].as_raw_fd()
++                }
++                Stdio::MakePipe => {
++                    let (r, w) = pipe()?;
++                    let (its, ours) = if fd == 0 { (r, w) } else { (w, r) };
++                    match fd {
++                        0 => pipes.stdin = Some(ours),
++                        1 => pipes.stdout = Some(ours),
++                        _ => pipes.stderr = Some(ours),
++                    }
++                    opened.push(its);
++                    opened[opened.len() - 1].as_raw_fd()
++                }
++            };
++            fds.push([fd, ours]);
++        }
++
++        let name = self.args[0].as_bytes();
++        let mut pid = 0;
++        waxos::check(unsafe {
++            waxos::arg0(name.as_ptr(), name.len());
++            waxos::spawn(
++                argv.as_ptr(),
++                argv.len(),
++                envp.as_ptr(),
++                if env.is_some() { envp.len() as isize } else { -1 },
++                fds.as_ptr(),
++                fds.len(),
++                &mut pid,
++            )
++        })?;
++        Ok((Process { pid, status: None }, pipes))
++    }
++}
++
++impl From<ChildPipe> for Stdio {
++    fn from(pipe: ChildPipe) -> Stdio {
++        Stdio::Pipe(pipe)
++    }
++}
++
++impl From<io::Stdout> for Stdio {
++    fn from(_: io::Stdout) -> Stdio {
++        Stdio::ParentStdout
++    }
++}
++
++impl From<io::Stderr> for Stdio {
++    fn from(_: io::Stderr) -> Stdio {
++        Stdio::ParentStderr
++    }
++}
++
++impl From<File> for Stdio {
++    fn from(file: File) -> Stdio {
++        Stdio::InheritFile(file)
++    }
++}
++
++impl fmt::Debug for Command {
++    // show all attributes
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        if f.alternate() {
++            let mut debug_command = f.debug_struct("Command");
++            debug_command.field("program", &self.program).field("args", &self.args);
++            if !self.env.is_unchanged() {
++                debug_command.field("env", &self.env);
++            }
++
++            if self.cwd.is_some() {
++                debug_command.field("cwd", &self.cwd);
++            }
++
++            if self.stdin.is_some() {
++                debug_command.field("stdin", &self.stdin);
++            }
++            if self.stdout.is_some() {
++                debug_command.field("stdout", &self.stdout);
++            }
++            if self.stderr.is_some() {
++                debug_command.field("stderr", &self.stderr);
++            }
++
++            debug_command.finish()
++        } else {
++            if let Some(ref cwd) = self.cwd {
++                write!(f, "cd {cwd:?} && ")?;
++            }
++            if self.env.does_clear() {
++                write!(f, "env -i ")?;
++                // Altered env vars will be printed next, that should exactly work as expected.
++            } else {
++                // Removed env vars need the command to be wrapped in `env`.
++                let mut any_removed = false;
++                for (key, value_opt) in self.get_envs() {
++                    if value_opt.is_none() {
++                        if !any_removed {
++                            write!(f, "env ")?;
++                            any_removed = true;
++                        }
++                        write!(f, "-u {} ", key.to_string_lossy())?;
++                    }
++                }
++            }
++            // Altered env vars can just be added in front of the program.
++            for (key, value_opt) in self.get_envs() {
++                if let Some(value) = value_opt {
++                    write!(f, "{}={value:?} ", key.to_string_lossy())?;
++                }
++            }
++            if self.program != self.args[0] {
++                write!(f, "[{:?}] ", self.program)?;
++            }
++            write!(f, "{:?}", self.args[0])?;
++
++            for arg in &self.args[1..] {
++                write!(f, " {:?}", arg)?;
++            }
++            Ok(())
++        }
++    }
++}
++
++/// The status it gave, or the signal that ended it
++#[derive(PartialEq, Eq, Clone, Copy, Debug, Default)]
++pub struct ExitStatus {
++    code: i32,
++    signal: i32,
++}
++
++impl ExitStatus {
++    pub fn exit_ok(&self) -> Result<(), ExitStatusError> {
++        if *self == ExitStatus::default() { Ok(()) } else { Err(ExitStatusError(*self)) }
++    }
++
++    pub fn code(&self) -> Option<i32> {
++        (self.signal == 0).then_some(self.code)
++    }
++}
++
++impl fmt::Display for ExitStatus {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        if self.signal != 0 {
++            write!(f, "signal: {}", self.signal)
++        } else {
++            write!(f, "exit status: {}", self.code)
++        }
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitStatusError(ExitStatus);
++
++impl Into<ExitStatus> for ExitStatusError {
++    fn into(self) -> ExitStatus {
++        self.0
++    }
++}
++
++impl ExitStatusError {
++    pub fn code(self) -> Option<NonZero<i32>> {
++        self.0.code().and_then(NonZero::new)
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitCode(u8);
++
++impl ExitCode {
++    pub const SUCCESS: ExitCode = ExitCode(0);
++    pub const FAILURE: ExitCode = ExitCode(1);
++
++    pub fn as_i32(&self) -> i32 {
++        self.0 as i32
++    }
++}
++
++impl From<u8> for ExitCode {
++    fn from(code: u8) -> Self {
++        Self(code)
++    }
++}
++
++pub struct Process {
++    pid: i32,
++    status: Option<ExitStatus>,
++}
++
++impl Process {
++    pub fn id(&self) -> u32 {
++        self.pid as u32
++    }
++
++    pub fn kill(&mut self) -> io::Result<()> {
++        // once it was waited for, its pid may be another's
++        if self.status.is_some() { Ok(()) } else { waxos::check(unsafe { waxos::kill(self.pid, 9) }) }
++    }
++
++    /// how: 1 not to wait. 4 asks for the signal too
++    fn ended(&mut self, how: i32) -> io::Result<Option<ExitStatus>> {
++        while self.status.is_none() {
++            let mut res = [0; 3];
++            match waxos::check(unsafe { waxos::wait(self.pid, how | 4, &mut res) }) {
++                Err(e) if e.is_interrupted() => continue,
++                r => r?,
++            }
++            if res[0] == 0 {
++                return Ok(None);
++            }
++            self.status = Some(ExitStatus { code: res[1], signal: res[2] });
++        }
++        Ok(self.status)
++    }
++
++    pub fn wait(&mut self) -> io::Result<ExitStatus> {
++        loop {
++            if let Some(status) = self.ended(0)? {
++                return Ok(status);
++            }
++        }
++    }
++
++    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
++        self.ended(1)
++    }
++}
++
++pub struct CommandArgs<'a> {
++    iter: crate::slice::Iter<'a, OsString>,
++}
++
++impl<'a> Iterator for CommandArgs<'a> {
++    type Item = &'a OsStr;
++    fn next(&mut self) -> Option<&'a OsStr> {
++        self.iter.next().map(|os| &**os)
++    }
++    fn size_hint(&self) -> (usize, Option<usize>) {
++        self.iter.size_hint()
++    }
++}
++
++impl<'a> ExactSizeIterator for CommandArgs<'a> {
++    fn len(&self) -> usize {
++        self.iter.len()
++    }
++    fn is_empty(&self) -> bool {
++        self.iter.is_empty()
++    }
++}
++
++impl<'a> fmt::Debug for CommandArgs<'a> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_list().entries(self.iter.clone()).finish()
++    }
++}
++
++pub type ChildPipe = crate::sys::pipe::Pipe;
++
++pub fn read_output(
++    out: ChildPipe,
++    stdout: &mut Vec<u8>,
++    err: ChildPipe,
++    stderr: &mut Vec<u8>,
++) -> io::Result<()> {
++    out.set_nonblocking(true)?;
++    err.set_nonblocking(true)?;
++    let mut fds = [&out, &err].map(|p| libc::pollfd {
++        fd: p.as_raw_fd(),
++        events: libc::POLLIN,
++        revents: 0,
++    });
++    // reads all there is now. Gives whether that was the end
++    let read = |fd: &ChildPipe, to: &mut Vec<u8>| match fd.read_to_end(to) {
++        Ok(_) => Ok(true),
++        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
++        Err(e) => Err(e),
++    };
++    loop {
++        crate::sys::cvt_r(|| unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) })?;
++        if fds[0].revents != 0 && read(&out, stdout)? {
++            err.set_nonblocking(false)?;
++            return err.read_to_end(stderr).map(drop);
++        }
++        if fds[1].revents != 0 && read(&err, stderr)? {
++            out.set_nonblocking(false)?;
++            return out.read_to_end(stdout).map(drop);
++        }
++    }
++}
++
++pub fn getpid() -> u32 {
++    unsafe { waxos::getpid() as u32 }
++}
+--- a/src/bootstrap/src/core/build_steps/compile.rs
++++ b/src/bootstrap/src/core/build_steps/compile.rs
+@@ -1448,7 +1448,10 @@
+     }
+ 
+     // This always has to be the host LLVM config, because it is executed by rustc_llvm
+-    cargo.env("LLVM_CONFIG", builder.host_llvm_config());
++    // For WASI the one it's told of is for the host too, & knows of the LLVM built for WASI.
++    let config = builder.config.target_config.get(&target).and_then(|c| c.llvm_config.clone());
++    let config = config.filter(|_| target.contains("wasi"));
++    cargo.env("LLVM_CONFIG", config.unwrap_or_else(|| builder.host_llvm_config()));
+ 
+     // Some LLVM linker flags (-L and -l) may be needed to link `rustc_llvm`. Its build script
+     // expects these to be passed via the `LLVM_LINKER_FLAGS` env variable, separated by
+--- a/src/bootstrap/src/core/build_steps/llvm.rs
++++ b/src/bootstrap/src/core/build_steps/llvm.rs
+@@ -165,7 +165,8 @@
+ 
+         return Some(LlvmOutput {
+             llvm_config,
+-            link_shared: llvm_link_shared(&builder.config),
++            // wasm has no shared libraries
++            link_shared: llvm_link_shared(&builder.config) && !target.contains("wasi"),
+             llvm_root_dir,
+             kind: LlvmKind::External,
+         });
+@@ -950,6 +951,8 @@
+             cfg.define("CMAKE_SYSTEM_NAME", "visionOS");
+         } else if target.contains("watchos") {
+             cfg.define("CMAKE_SYSTEM_NAME", "watchOS");
++        } else if target.contains("wasi") {
++            cfg.define("CMAKE_SYSTEM_NAME", "WASI");
+         } else if target.contains("none") {
+             // "none" should be the last branch
+             cfg.define("CMAKE_SYSTEM_NAME", "Generic");

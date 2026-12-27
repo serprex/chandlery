@@ -1,0 +1,13 @@
+[package]
+name = "wasi-threads"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+wasm-encoder = { version = "0.264", features = ["wasmparser"] }
+wasmparser = "0.264"
+wat = "1.264"
+
+[profile.release]
+panic = "abort"
+strip = true

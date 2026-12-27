@@ -1,0 +1,31 @@
+rustc 1.101.0 (4fe83d837 2026-12-22) (built from a source tarball)
+3 12.566 Circle(2.0)
+Ok("from sh\n") exit status: 3
+
+thread 'main' (1) panicked at main.rs:14:66:
+caught
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+true
+No such file or directory (os error 44)
+"/test"
+"/test/sub" in sub
+/test/sub
+main gave 4
+36
+36
+threads gave 0
+`--edition` is unspecified, defaulting to `2015` while the latest is `2024`; it must be one of: <2015|2018|2021|2024>
+
+error[E0308]: mismatched types
+ --> bad.rs:1:25
+  |
+1 | fn main() { let x: u8 = "a"; }
+  |                    --   ^^^ expected `u8`, found `&str`
+  |                    |
+  |                    expected due to this
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0308`.
+rustc gave 1
+2

@@ -6,15 +6,21 @@ This is waxwing's main index. See [waxwing docs](https://github.com/serprex/waxo
 
 <https://serprex.github.io/chandlery/index> lists candles: `NAME VERSION KEY SIZE ROOT MAGNET`
 
-Packages are distributed as torrents, ROOT is its Merkle root.
+Packages are torrents, ROOT is its Merkle root. So the index's signature is for packages too
+
+Signed with SLH-DSA-SHA2-128s. Public key for `/etc/wick/chandleries`:
+
+```
+main https://serprex.github.io/chandlery/index e764fb8fd559f510aa112848d9b54224e764e81b4c45d46222c3a9824215cc26
+```
 
 GitHub actions build packages. Refresh seedbox with:
 
 ```
-curl -fsS https://serprex.github.io/chandlery/index | sed 's/.*&dn=//' | while read -r f; do
-	[ -f "$f" ] || gh run download -R serprex/chandlery -n "$f" </dev/null
-done
+./index.sh seed DIR
 ```
+
+Then add DIR/torrents/*.torrent to a BitTorrent client
 
 ## Molds
 
