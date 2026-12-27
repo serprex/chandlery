@@ -1,0 +1,117 @@
+# Builds the candles that changed, each in a job that has its file as an artifact, & puts the index of all on GitHub Pages.
+# What was built is read from there too, so one that failed is tried again by the next run
+name: candles
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: candles to build though they didn't change, or all
+        default: ""
+  push:
+    branches: [main]
+    paths: &paths ['candles/**', index.sh, .github/workflows/candles.yml]
+  pull_request:
+    paths: *paths
+# one at a time, as each starts from the index of the one before
+concurrency:
+  group: candles-${{ github.ref }}
+permissions:
+  contents: read
+jobs:
+  changed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      names: ${{ steps.names.outputs.names }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: get what was built before
+        run: |
+          code=$(curl -sSL --retry 3 -o built -w '%{http_code}' "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/built")
+          # there's none the first time. With any other error all would be built again, & the index lost
+          case $code in 200) ;; 404) : >built ;; *) echo "::error::Pages gave $code"; exit 1 ;; esac
+      - id: names
+        run: |
+          ./index.sh changed built >names
+          for n in $NAMES; do
+            if [ "$n" = all ]; then ls candles; elif [ -f "candles/$n/candle.sh" ]; then echo "$n"; else echo "::error::no candle $n"; exit 1; fi
+          done >>names
+          sort -u names | jq -Rnc '[inputs]' | sed 's/^/names=/' | tee -a "$GITHUB_OUTPUT"
+        env:
+          NAMES: ${{ inputs.names }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: built
+          path: built
+          overwrite: true
+
+  build:
+    needs: changed
+    if: needs.changed.outputs.names != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.changed.outputs.names) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: serprex/waxos
+          path: waxos
+      - id: build
+        run: |
+          CANDLES=$PWD/candles ./waxos/build.sh "$NAME"
+          version=$(. "./candles/$NAME/candle.sh"; echo "$version")
+          # those it's built with are there too
+          file=$(ls waxos/out/candles/"$NAME-$version"-*.tar.gz)
+          echo "file=$file" >>"$GITHUB_OUTPUT"
+          echo "name=${file##*/}" >>"$GITHUB_OUTPUT"
+        env:
+          NAME: ${{ matrix.name }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: ${{ steps.build.outputs.file }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  index:
+    needs: [changed, build]
+    # those that were built go in, also when another failed
+    if: github.ref == 'refs/heads/main' && !cancelled() && needs.changed.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: built
+          path: site
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*.tar.gz'
+          path: new
+          merge-multiple: true
+      - run: |
+          mkdir -p new
+          find new -name '*.tar.gz' -exec ./index.sh add site/built {} +
+          # with none, those whose recipe is gone still go
+          ./index.sh add site/built
+          cut -d ' ' -f 2- site/built >site/index
+          cat site/index
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5

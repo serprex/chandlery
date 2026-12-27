@@ -1,0 +1,44 @@
+name: llvm
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths ['molds/llvm/**', molds/lib.sh, molds/test.sh, molds/sdk, molds/cwd.c, .github/workflows/llvm.yml, .github/workflows/blob.yml]
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: llvm-${{ github.ref }}
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      llvm: ${{ steps.changes.outputs.llvm }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: changes
+        run: |
+          # changed PATH ..   also if it can't be known, as when it's run by hand or main is new
+          changed() {
+            git cat-file -e "$BASE^{commit}" 2>/dev/null || return 0
+            ! git diff --quiet "$BASE" HEAD -- "$@"
+          }
+          both='molds/lib.sh molds/test.sh molds/sdk molds/cwd.c .github/workflows/llvm.yml .github/workflows/blob.yml'
+          . ./molds/llvm/version
+          if changed molds/llvm $both || ! gh release view "llvm-$version${release:+-$release}" >/dev/null 2>&1; then
+            echo llvm=1 >>"$GITHUB_OUTPUT"
+          fi
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+  llvm:
+    needs: changes
+    if: needs.changes.outputs.llvm
+    permissions:
+      contents: write
+    uses: ./.github/workflows/blob.yml
+    with:
+      tool: llvm

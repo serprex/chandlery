@@ -1,0 +1,15 @@
+go version go1.27.5 wasip1/wasm
+HELLO FROM GO <nil>
+goroutines 2
+exit status 3
+HELLO FROM GO <nil>
+goroutines 1
+exit status 3
+ok hello
+vetted
+# command-line-arguments
+/tmp/bad.go:1:26: declared and not used: x
+build gave 1
+package main
+
+func main() { x := 1 }

@@ -1,0 +1,17 @@
+name: go
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths ['molds/go/**', molds/lib.sh, molds/test.sh, .github/workflows/go.yml, .github/workflows/blob.yml]
+  pull_request:
+    paths: *paths
+concurrency:
+  group: go-${{ github.ref }}
+jobs:
+  go:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/blob.yml
+    with:
+      tool: go
