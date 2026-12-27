@@ -1,9 +1,10 @@
-name: llvm
+# rust's test needs llvm, so they're in one workflow. Only what a push changes is built. rust gets the llvm of this run, or its release if it wasn't built
+name: llvm & rust
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: &paths ['molds/llvm/**', molds/lib.sh, molds/test.sh, molds/sdk, molds/cwd.c, .github/workflows/llvm.yml, .github/workflows/blob.yml]
+    paths: &paths ['molds/llvm/**', 'molds/rust/**', 'molds/threads/**', molds/lib.sh, molds/test.sh, molds/sdk, molds/cwd.c, .github/workflows/llvm.yml, .github/workflows/blob.yml]
   pull_request:
     paths: *paths
 permissions:
@@ -12,9 +13,10 @@ concurrency:
   group: llvm-${{ github.ref }}
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       llvm: ${{ steps.changes.outputs.llvm }}
+      rust: ${{ steps.changes.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,6 +33,7 @@ jobs:
           if changed molds/llvm $both || ! gh release view "llvm-$version${release:+-$release}" >/dev/null 2>&1; then
             echo llvm=1 >>"$GITHUB_OUTPUT"
           fi
+          if changed molds/rust molds/threads molds/llvm/waxos.patch $both; then echo rust=1 >>"$GITHUB_OUTPUT"; fi
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           GH_TOKEN: ${{ github.token }}
@@ -42,3 +45,12 @@ jobs:
     uses: ./.github/workflows/blob.yml
     with:
       tool: llvm
+  rust:
+    needs: [changes, llvm]
+    if: ${{ !cancelled() && needs.changes.outputs.rust && (needs.llvm.result == 'success' || needs.llvm.result == 'skipped') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/blob.yml
+    with:
+      tool: rust
+      others: llvm

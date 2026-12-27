@@ -19,7 +19,7 @@ permissions:
   contents: read
 jobs:
   changed:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       names: ${{ steps.names.outputs.names }}
@@ -48,7 +48,7 @@ jobs:
   build:
     needs: changed
     if: needs.changed.outputs.names != '[]'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -83,7 +83,7 @@ jobs:
     needs: [changed, build]
     # those that were built go in, also when another failed
     if: github.ref == 'refs/heads/main' && !cancelled() && needs.changed.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -108,8 +108,13 @@ jobs:
           find new -name '*.tar.gz' -exec ./index.sh add site/built {} +
           # with none, those whose recipe is gone still go
           ./index.sh add site/built
-          cut -d ' ' -f 2- site/built >site/index
+          [ -n "$INDEX_KEY" ] || { echo "::error::no secret INDEX_KEY to sign the index with"; exit 1; }
+          (umask 077; echo "$INDEX_KEY" >"$RUNNER_TEMP/key")
+          ./index.sh sign site/built "$RUNNER_TEMP/key" >site/index
+          rm "$RUNNER_TEMP/key"
           cat site/index
+        env:
+          INDEX_KEY: ${{ secrets.INDEX_KEY }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

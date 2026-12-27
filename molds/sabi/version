@@ -1,0 +1,10 @@
+version=0.1.0-rc1
+# sabi's own release, whose compiler is what its page has too
+analyse=a8c80643a0c1607d5ee9029d0802b699817dd5f21c6ccfbde6b6266e57c00958
+emit=48fd2d65201585ec639dc777d82659b22854e451f7233640e3d594ea69402960
+link=5bbf50cf0c51b16d2b69e50c696fffc774575f6f682795828b2f0e58cfedd0f8
+# its source
+sum=99c4c2834a7d68f5ad9db4ce91e89bf4544aedc4aca559cdbf9f1a01d6c21b86
+# the Rust that sabi's frontend is of, whose std it reads. No other will do
+rust=1.100.1
+stdsum=e5510b89296c6a546228f5b7355226774cb25591109682249b649215e844760f

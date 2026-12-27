@@ -1,0 +1,17 @@
+name: sabi
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths ['molds/sabi/**', molds/lib.sh, molds/sdk, .github/workflows/sabi.yml, .github/workflows/blob.yml]
+  pull_request:
+    paths: *paths
+concurrency:
+  group: sabi-${{ github.ref }}
+jobs:
+  sabi:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/blob.yml
+    with:
+      tool: sabi
