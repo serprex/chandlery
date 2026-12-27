@@ -1,0 +1,24 @@
+waxos clang version 23.1.6
+hello 5 1.732 ./a
+hello 5 1.414 ./a
+x=1 y=2 123
+x=1 y=2 123
+thrown
+
+b.o:
+00000001 T add
+hello 5 1.414 ./a
+<stdin>:1:20: error: expected ';' after return statement
+    1 | int main(){return 0
+      |                    ^
+      |                    ;
+<stdin>:1:20: error: expected '}'
+<stdin>:1:11: note: to match this '{'
+    1 | int main(){return 0
+      |           ^
+2 errors generated.
+clang gave 1
+clang gave 1
+1
+/test 0
+-1 0

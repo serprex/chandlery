@@ -1,0 +1,1107 @@
+--- a/src/cmd/go/internal/cfg/cfg.go
++++ b/src/cmd/go/internal/cfg/cfg.go
+@@ -72,23 +72,23 @@
+ 	BuildBuildmode         string   // -buildmode flag
+ 	BuildBuildvcs          = "auto" // -buildvcs flag: "true", "false", or "auto"
+ 	BuildContext           = defaultContext()
+-	BuildMod               string                  // -mod flag
+-	BuildModExplicit       bool                    // whether -mod was set explicitly
+-	BuildModReason         string                  // reason -mod was set, if set by default
+-	BuildLinkshared        bool                    // -linkshared flag
+-	BuildMSan              bool                    // -msan flag
+-	BuildASan              bool                    // -asan flag
+-	BuildCover             bool                    // -cover flag
+-	BuildCoverMode         string                  // -covermode flag
+-	BuildCoverPkg          []string                // -coverpkg flag
+-	BuildJSON              bool                    // -json flag
+-	BuildN                 bool                    // -n flag
+-	BuildO                 string                  // -o flag
+-	BuildP                 = runtime.GOMAXPROCS(0) // -p flag
+-	BuildPGO               string                  // -pgo flag
+-	BuildPkgdir            string                  // -pkgdir flag
+-	BuildRace              bool                    // -race flag
+-	BuildToolexec          []string                // -toolexec flag
++	BuildMod               string            // -mod flag
++	BuildModExplicit       bool              // whether -mod was set explicitly
++	BuildModReason         string            // reason -mod was set, if set by default
++	BuildLinkshared        bool              // -linkshared flag
++	BuildMSan              bool              // -msan flag
++	BuildASan              bool              // -asan flag
++	BuildCover             bool              // -cover flag
++	BuildCoverMode         string            // -covermode flag
++	BuildCoverPkg          []string          // -coverpkg flag
++	BuildJSON              bool              // -json flag
++	BuildN                 bool              // -n flag
++	BuildO                 string            // -o flag
++	BuildP                 = defaultBuildP() // -p flag
++	BuildPGO               string            // -pgo flag
++	BuildPkgdir            string            // -pkgdir flag
++	BuildRace              bool              // -race flag
++	BuildToolexec          []string          // -toolexec flag
+ 	BuildToolchainName     string
+ 	BuildToolchainCompiler func() string
+ 	BuildToolchainLinker   func() string
+--- a/src/cmd/go/internal/cfg/procs.go
++++ b/src/cmd/go/internal/cfg/procs.go
+@@ -0,0 +1,7 @@
++//go:build !wasip1
++
++package cfg
++
++import "runtime"
++
++func defaultBuildP() int { return runtime.GOMAXPROCS(0) }
+--- a/src/cmd/go/internal/cfg/procs_wasip1.go
++++ b/src/cmd/go/internal/cfg/procs_wasip1.go
+@@ -0,0 +1,6 @@
++package cfg
++
++import "syscall"
++
++// Go in wasm runs on one core, but what it starts can use the others. More than 16 only wait for each other's memory
++func defaultBuildP() int { return min(max(syscall.WaxosCores(), 1), 16) }
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix && !windows
++//go:build !unix && !windows && !wasip1
+ 
+ package filelock
+ 
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_wasip1.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_wasip1.go
+@@ -0,0 +1,37 @@
++package filelock
++
++import (
++	"io/fs"
++	"syscall"
++	"time"
++)
++
++type lockType int16
++
++const (
++	readLock  lockType = syscall.LOCK_SH
++	writeLock lockType = syscall.LOCK_EX
++)
++
++// lock looks now & then if it can have the lock, as other goroutines have to run till then. One of them may have it
++func lock(f File, lt lockType) (err error) {
++	for d := 100 * time.Microsecond; ; d = min(d*2, 20*time.Millisecond) {
++		err = syscall.Flock(int(f.Fd()), int(lt)|syscall.LOCK_NB)
++		if err != syscall.EAGAIN {
++			break
++		}
++		time.Sleep(d)
++	}
++	if err != nil {
++		return &fs.PathError{
++			Op:   lt.String(),
++			Path: f.Name(),
++			Err:  err,
++		}
++	}
++	return nil
++}
++
++func unlock(f File) error {
++	return lock(f, syscall.LOCK_UN)
++}
+--- a/src/cmd/go/internal/toolchain/exec.go
++++ b/src/cmd/go/internal/toolchain/exec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !js && !wasip1
++//go:build !js
+ 
+ package toolchain
+ 
+--- a/src/cmd/go/internal/toolchain/exec_stub.go
++++ b/src/cmd/go/internal/toolchain/exec_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build js || wasip1
++//go:build js
+ 
+ package toolchain
+ 
+--- a/src/internal/syscall/unix/at_wasip1.go
++++ b/src/internal/syscall/unix/at_wasip1.go
+@@ -56,13 +56,18 @@
+ 	if flags&AT_SYMLINK_NOFOLLOW == 0 {
+ 		filestatFlags |= syscall.LOOKUP_SYMLINK_FOLLOW
+ 	}
+-	return errnoErr(path_filestat_get(
++	errno := path_filestat_get(
+ 		int32(dirfd),
+ 		uint32(filestatFlags),
+ 		unsafe.StringData(path),
+ 		size(len(path)),
+ 		unsafe.Pointer(stat),
+-	))
++	)
++	if errno != 0 {
++		return errno
++	}
++	syscall.ModeAt(dirfd, path, flags&AT_SYMLINK_NOFOLLOW == 0, stat)
++	return nil
+ }
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_filestat_get
+@@ -94,20 +99,11 @@
+ 	if path == "" {
+ 		return syscall.EINVAL
+ 	}
+-	return errnoErr(path_create_directory(
+-		int32(dirfd),
+-		unsafe.StringData(path),
+-		size(len(path)),
+-	))
++	return syscall.Mkdirat(dirfd, path, mode)
+ }
+ 
+-//go:wasmimport wasi_snapshot_preview1 path_create_directory
+-//go:noescape
+-func path_create_directory(fd int32, path *byte, pathLen size) syscall.Errno
+-
+ func Fchmodat(dirfd int, path string, mode uint32, flags int) error {
+-	// WASI preview 1 doesn't support changing file modes.
+-	return syscall.ENOSYS
++	return syscall.Chmodat(dirfd, path, mode, flags&AT_SYMLINK_NOFOLLOW == 0)
+ }
+ 
+ func Fchownat(dirfd int, path string, uid, gid int, flags int) error {
+--- a/src/internal/syscall/unix/eaccess_wasip1.go
++++ b/src/internal/syscall/unix/eaccess_wasip1.go
+@@ -0,0 +1,8 @@
++package unix
++
++import "syscall"
++
++// Eaccess has callers look at the mode
++func Eaccess(path string, mode uint32) error {
++	return syscall.ENOSYS
++}
+--- a/src/os/exec/lp_unix.go
++++ b/src/os/exec/lp_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix || wasip1
+ 
+ package exec
+ 
+--- a/src/os/exec/lp_wasm.go
++++ b/src/os/exec/lp_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build js && wasm
+ 
+ package exec
+ 
+--- a/src/os/executable_path.go
++++ b/src/os/executable_path.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || openbsd
++//go:build aix || openbsd || wasip1
+ 
+ package os
+ 
+--- a/src/os/executable_wasm.go
++++ b/src/os/executable_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build js && wasm
+ 
+ package os
+ 
+--- a/src/os/file_unix.go
++++ b/src/os/file_unix.go
+@@ -95,7 +95,7 @@
+ 	if err != nil {
+ 		flags = 0
+ 	}
+-	f := newFile(fdi, name, kindNewFile, unix.HasNonblockFlag(flags))
++	f := newFile(fdi, name, kindNewFile, runtime.GOOS == "wasip1" && fdi == 0 || unix.HasNonblockFlag(flags))
+ 	f.appendMode = flags&syscall.O_APPEND != 0
+ 	return f
+ }
+--- a/src/os/pipe_unix.go
++++ b/src/os/pipe_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin
++//go:build aix || darwin || wasip1
+ 
+ package os
+ 
+--- a/src/os/pipe_wasm.go
++++ b/src/os/pipe_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build js && wasm
+ 
+ package os
+ 
+@@ -11,6 +11,6 @@
+ // Pipe returns a connected pair of Files; reads from r return bytes written to w.
+ // It returns the files and an error, if any.
+ func Pipe() (r *File, w *File, err error) {
+-	// Neither GOOS=js nor GOOS=wasip1 have pipes.
++	// GOOS=js has no pipes.
+ 	return nil, nil, NewSyscallError("pipe", syscall.ENOSYS)
+ }
+--- a/src/os/stat_wasip1.go
++++ b/src/os/stat_wasip1.go
+@@ -32,13 +32,19 @@
+ 		fs.mode |= ModeSymlink
+ 	}
+ 
+-	// WASI does not support unix-like permissions, but Go programs are likely
+-	// to expect the permission bits to not be zero so we set defaults to help
+-	// avoid breaking applications that are migrating to WASM.
+-	if fs.sys.Filetype == syscall.FILETYPE_DIRECTORY {
+-		fs.mode |= 0700
+-	} else {
+-		fs.mode |= 0600
++	fs.mode |= FileMode(fs.sys.Mode & 0777)
++	if fs.sys.Mode&syscall.S_ISUID != 0 {
++		fs.mode |= ModeSetuid
++	}
++	if fs.sys.Mode&syscall.S_ISGID != 0 {
++		fs.mode |= ModeSetgid
++	}
++	if fs.sys.Mode&syscall.S_ISVTX != 0 {
++		fs.mode |= ModeSticky
++	}
++	// WASI calls a fifo unknown
++	if fs.sys.Mode&syscall.S_IFMT == syscall.S_IFIFO {
++		fs.mode |= ModeNamedPipe
+ 	}
+ }
+ 
+--- a/src/os/wait_unimp.go
++++ b/src/os/wait_unimp.go
+@@ -2,10 +2,10 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-// aix, darwin, js/wasm, openbsd, solaris and wasip1/wasm don't implement
++// aix, darwin, js/wasm, openbsd, and solaris don't implement
+ // waitid/wait6.
+ 
+-//go:build aix || darwin || (js && wasm) || openbsd || solaris || wasip1
++//go:build aix || darwin || (js && wasm) || openbsd || solaris
+ 
+ package os
+ 
+--- a/src/os/wait_wasip1.go
++++ b/src/os/wait_wasip1.go
+@@ -0,0 +1,23 @@
++//go:build wasip1
++
++package os
++
++import (
++	"syscall"
++	"time"
++)
++
++// blockUntilWaitable looks now & then if the process has ended. waxos can wait for that, but
++// then no goroutine runs, & one may have to read what the process writes
++func (p *Process) blockUntilWaitable() (bool, error) {
++	for d := 50 * time.Microsecond; ; d = min(d*3/2, 5*time.Millisecond) {
++		pid, err := syscall.Wait4(p.Pid, nil, syscall.WNOHANG|syscall.WNOWAIT, nil)
++		if err != nil {
++			return false, NewSyscallError("wait", err)
++		}
++		if pid != 0 {
++			return true, nil
++		}
++		time.Sleep(d)
++	}
++}
+--- a/src/runtime/os_js.go
++++ b/src/runtime/os_js.go
+@@ -50,3 +50,7 @@
+ func newosproc0(stacksize uintptr, fn unsafe.Pointer) {
+ 	throw("bad newosproc0")
+ }
++
++func sigdisable(uint32) {}
++func sigenable(uint32)  {}
++func sigignore(uint32)  {}
+--- a/src/runtime/os_wasm.go
++++ b/src/runtime/os_wasm.go
+@@ -5,6 +5,7 @@
+ package runtime
+ 
+ import (
++	"internal/goos"
+ 	"internal/runtime/atomic"
+ 	"unsafe"
+ )
+@@ -93,8 +94,8 @@
+ func mdestroy(mp *m) {
+ }
+ 
+-// wasm has no signals
+-const _NSIG = 0
++// only waxos has signals
++const _NSIG = 32 * goos.IsWasip1
+ 
+ func signame(sig uint32) string {
+ 	return ""
+@@ -148,9 +149,6 @@
+ 
+ func setProcessCPUProfiler(hz int32) {}
+ func setThreadCPUProfiler(hz int32)  {}
+-func sigdisable(uint32)              {}
+-func sigenable(uint32)               {}
+-func sigignore(uint32)               {}
+ 
+ // Stubs so tests can link correctly. These should never be called.
+ func open(name *byte, mode, perm int32) int32        { panic("not implemented") }
+--- a/src/runtime/signal_nowaxos.go
++++ b/src/runtime/signal_nowaxos.go
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build !wasip1
++
++package runtime
++
++// waxosSignal is only for wasip1. See signal_wasip1.go
++func waxosSignal() uint32 { return 0 }
+--- a/src/runtime/signal_wasip1.go
++++ b/src/runtime/signal_wasip1.go
+@@ -0,0 +1,30 @@
++package runtime
++
++// waxos has signals, but no handler can run at any place in a program. So those that are caught are asked for
++
++//go:wasmimport waxos signal
++func waxos_signal(n, how uint32) int32
++
++//go:wasmimport waxos sigtake
++func waxos_sigtake() uint32
++
++func sigdisable(s uint32) {
++	// syscall.Pipe has it caught, for good
++	if s != 13 {
++		waxos_signal(s, 0)
++	}
++}
++func sigignore(s uint32)  { waxos_signal(s, 1) }
++func sigenable(s uint32)  { waxos_signal(s, 2) }
++
++// waxosSignal waits for a signal. It looks now & then, as this goroutine is only there in programs that catch some
++func waxosSignal() uint32 {
++	sig.state.Store(sigReceiving)
++	for {
++		if s := waxos_sigtake(); s != 0 {
++			sig.state.Store(sigIdle)
++			return s
++		}
++		timeSleep(20 * 1000 * 1000)
++	}
++}
+--- a/src/runtime/sigqueue.go
++++ b/src/runtime/sigqueue.go
+@@ -128,6 +128,9 @@
+ //
+ //go:linkname signal_recv os/signal.signal_recv
+ func signal_recv() uint32 {
++	if GOOS == "wasip1" {
++		return waxosSignal()
++	}
+ 	for {
+ 		// Serve any signals from local copy.
+ 		for i := uint32(0); i < _NSIG; i++ {
+--- a/src/syscall/fs_wasip1.go
++++ b/src/syscall/fs_wasip1.go
+@@ -13,20 +13,6 @@
+ 	"unsafe"
+ )
+ 
+-func init() {
+-	// Try to set stdio to non-blocking mode before the os package
+-	// calls NewFile for each fd. NewFile queries the non-blocking flag
+-	// but doesn't change it, even if the runtime supports non-blocking
+-	// stdio. Since WebAssembly modules are single-threaded, blocking
+-	// system calls temporarily halt execution of the module. If the
+-	// runtime supports non-blocking stdio, the Go runtime is able to
+-	// use the WASI net poller to poll for read/write readiness and is
+-	// able to schedule goroutines while waiting.
+-	SetNonblock(0, true)
+-	SetNonblock(1, true)
+-	SetNonblock(2, true)
+-}
+-
+ type uintptr32 = uint32
+ type size = uint32
+ type fdflags = uint32
+@@ -228,10 +214,6 @@
+ //go:noescape
+ func fd_sync(fd int32) Errno
+ 
+-//go:wasmimport wasi_snapshot_preview1 path_create_directory
+-//go:noescape
+-func path_create_directory(fd int32, path *byte, pathLen size) Errno
+-
+ //go:wasmimport wasi_snapshot_preview1 path_filestat_get
+ //go:noescape
+ func path_filestat_get(fd int32, flags lookupflags, path *byte, pathLen size, buf unsafe.Pointer) Errno
+@@ -384,7 +366,7 @@
+ 		})
+ 	}
+ 
+-	if cwd, _ = Getenv("PWD"); cwd != "" {
++	if cwd = waxosCwd(); cwd != "" {
+ 		cwd = joinPath("/", cwd)
+ 	} else if len(preopens) > 0 {
+ 		cwd = preopens[0].name
+@@ -575,6 +557,10 @@
+ 		lflags = LOOKUP_SYMLINK_FOLLOW
+ 	}
+ 
++	if openmode&O_CREATE != 0 && openmode&O_NOFOLLOW == 0 {
++		return waxosCreate(dirFd, pathPtr, pathLen, openmode, oflags, fdflags, perm)
++	}
++
+ 	var fd int32
+ 	errno := path_open(
+ 		dirFd,
+@@ -626,8 +612,7 @@
+ 		return EINVAL
+ 	}
+ 	dirFd, pathPtr, pathLen := preparePath(path)
+-	errno := path_create_directory(dirFd, pathPtr, pathLen)
+-	return errnoErr(errno)
++	return errnoErr(waxos_mkdir(dirFd, pathPtr, pathLen, int32(perm)))
+ }
+ 
+ func ReadDir(fd int, buf []byte, cookie dircookie) (int, error) {
+@@ -648,7 +633,7 @@
+ 
+ 	Mode int
+ 
+-	// Uid and Gid are always zero on wasip1 platforms
++	// these are what waxos says
+ 	Uid uint32
+ 	Gid uint32
+ }
+@@ -659,8 +644,11 @@
+ 	}
+ 	dirFd, pathPtr, pathLen := preparePath(path)
+ 	errno := path_filestat_get(dirFd, LOOKUP_SYMLINK_FOLLOW, pathPtr, pathLen, unsafe.Pointer(st))
+-	setDefaultMode(st)
+-	return errnoErr(errno)
++	if errno != 0 {
++		return errno
++	}
++	pathMode(path, 1, st)
++	return nil
+ }
+ 
+ func Lstat(path string, st *Stat_t) error {
+@@ -669,14 +657,20 @@
+ 	}
+ 	dirFd, pathPtr, pathLen := preparePath(path)
+ 	errno := path_filestat_get(dirFd, 0, pathPtr, pathLen, unsafe.Pointer(st))
+-	setDefaultMode(st)
+-	return errnoErr(errno)
++	if errno != 0 {
++		return errno
++	}
++	pathMode(path, 0, st)
++	return nil
+ }
+ 
+ func Fstat(fd int, st *Stat_t) error {
+ 	errno := fd_filestat_get(int32(fd), unsafe.Pointer(st))
+-	setDefaultMode(st)
+-	return errnoErr(errno)
++	if errno != 0 {
++		return errno
++	}
++	FdMode(fd, st)
++	return nil
+ }
+ 
+ func setDefaultMode(st *Stat_t) {
+@@ -708,16 +702,6 @@
+ 	return errnoErr(errno)
+ }
+ 
+-func Chmod(path string, mode uint32) error {
+-	var stat Stat_t
+-	return Stat(path, &stat)
+-}
+-
+-func Fchmod(fd int, mode uint32) error {
+-	var stat Stat_t
+-	return Fstat(fd, &stat)
+-}
+-
+ func Chown(path string, uid, gid int) error {
+ 	return ENOSYS
+ }
+@@ -898,6 +882,9 @@
+ }
+ 
+ func Read(fd int, b []byte) (int, error) {
++	if fd == 0 && !stdinReady() {
++		return -1, EAGAIN
++	}
+ 	var nread size
+ 	errno := fd_read(int32(fd), makeIOVec(b), 1, &nread)
+ 	runtime.KeepAlive(b)
+@@ -939,10 +926,6 @@
+ 	return ENOSYS
+ }
+ 
+-func Pipe(fd []int) error {
+-	return ENOSYS
+-}
+-
+ func RandomGet(b []byte) error {
+ 	// random_get in WASI preview1 takes a 32-bit length.
+ 	// If b is larger than 32-bit, return EINVAL. Otherwise overflow occurs,
+--- a/src/syscall/syscall_wasip1.go
++++ b/src/syscall/syscall_wasip1.go
+@@ -117,6 +117,7 @@
+ 	SIGPIPE
+ 	SIGALRM
+ 	SIGTERM
++	_ // the numbers from here on are Linux's, as in waxos
+ 	SIGCHLD
+ 	SIGCONT
+ 	SIGSTOP
+@@ -295,31 +296,11 @@
+ 	S_IXOTH = 01
+ )
+ 
+-type WaitStatus uint32
+-
+-func (w WaitStatus) Exited() bool       { return false }
+-func (w WaitStatus) ExitStatus() int    { return 0 }
+-func (w WaitStatus) Signaled() bool     { return false }
+-func (w WaitStatus) Signal() Signal     { return 0 }
+-func (w WaitStatus) CoreDump() bool     { return false }
+-func (w WaitStatus) Stopped() bool      { return false }
+-func (w WaitStatus) Continued() bool    { return false }
+-func (w WaitStatus) StopSignal() Signal { return 0 }
+-func (w WaitStatus) TrapCause() int     { return 0 }
+-
+-// Rusage is a placeholder to allow compilation of the [os/exec] package
+-// because we need Go programs to be portable across platforms. WASI does
+-// not have a mechanism to spawn processes so there is no reason for an
+-// application to take a dependency on this type.
+ type Rusage struct {
+ 	Utime Timeval
+ 	Stime Timeval
+ }
+ 
+-// ProcAttr is a placeholder to allow compilation of the [os/exec] package
+-// because we need Go programs to be portable across platforms. WASI does
+-// not have a mechanism to spawn processes so there is no reason for an
+-// application to take a dependency on this type.
+ type ProcAttr struct {
+ 	Dir   string
+ 	Env   []string
+@@ -373,14 +354,6 @@
+ 	return []int{1}, nil
+ }
+ 
+-func Getpid() int {
+-	return 3
+-}
+-
+-func Getppid() int {
+-	return 2
+-}
+-
+ func Gettimeofday(tv *Timeval) error {
+ 	var time timestamp
+ 	if errno := clock_time_get(clockRealtime, 1e3, &time); errno != 0 {
+@@ -390,34 +363,10 @@
+ 	return nil
+ }
+ 
+-func Kill(pid int, signum Signal) error {
+-	// WASI does not have the notion of processes nor signal handlers.
+-	//
+-	// Any signal that the application raises to the process itself will
+-	// be interpreted as being cause for termination.
+-	if pid > 0 && pid != Getpid() {
+-		return ESRCH
+-	}
+-	ProcExit(128 + int32(signum))
+-	return nil
+-}
+-
+ func Sendfile(outfd int, infd int, offset *int64, count int) (written int, err error) {
+ 	return 0, ENOSYS
+ }
+ 
+-func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
+-	return 0, 0, ENOSYS
+-}
+-
+-func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (wpid int, err error) {
+-	return 0, ENOSYS
+-}
+-
+-func Umask(mask int) int {
+-	return 0
+-}
+-
+ type Timespec struct {
+ 	Sec  int64
+ 	Nsec int64
+--- a/src/syscall/waxos_wasip1.go
++++ b/src/syscall/waxos_wasip1.go
+@@ -0,0 +1,416 @@
++// What waxos has & WASI doesn't: processes, pipes, locks, modes & the current dir
++
++package syscall
++
++import (
++	"internal/bytealg"
++	"runtime"
++	"structs"
++	"sync"
++	"unsafe"
++)
++
++//go:wasmimport waxos getcwd
++//go:noescape
++func waxos_getcwd(buf *byte, bufLen size, n *size) Errno
++
++//go:wasmimport waxos spawn
++//go:noescape
++func waxos_spawn(argv *byte, argvLen size, env *byte, envLen int32, fds *[2]int32, nfds size, pid *int32) Errno
++
++//go:wasmimport waxos exec
++//go:noescape
++func waxos_exec(argv *byte, argvLen size, env *byte, envLen int32, fds *[2]int32, nfds size) Errno
++
++//go:wasmimport waxos arg0
++//go:noescape
++func waxos_arg0(s *byte, n size) Errno
++
++//go:wasmimport waxos wait
++//go:noescape
++func waxos_wait(pid int32, how int32, res *[3]int32) Errno
++
++//go:wasmimport waxos kill
++func waxos_kill(pid int32, sig int32) Errno
++
++//go:wasmimport waxos pipe
++//go:noescape
++func waxos_pipe(fds *[2]int32) Errno
++
++//go:wasmimport waxos lock
++//go:noescape
++func waxos_lock(fd int32, how int32, lock *waxosLock) Errno
++
++//go:wasmimport waxos getpid
++func waxos_getpid() int32
++
++//go:wasmimport waxos getppid
++func waxos_getppid() int32
++
++//go:wasmimport waxos cores
++func waxos_cores() int32
++
++//go:wasmimport waxos umask
++func waxos_umask(mask int32) int32
++
++//go:wasmimport waxos open
++//go:noescape
++func waxos_open(dir int32, path *byte, pathLen size, oflags, rights, fdflags, mode int32, fd *int32) Errno
++
++//go:wasmimport waxos mkdir
++//go:noescape
++func waxos_mkdir(dir int32, path *byte, pathLen size, mode int32) Errno
++
++//go:wasmimport waxos chmod
++//go:noescape
++func waxos_chmod(path *byte, pathLen size, mode int32) Errno
++
++//go:wasmimport waxos fdchmod
++func waxos_fdchmod(fd int32, mode int32) Errno
++
++//go:wasmimport waxos stat
++//go:noescape
++func waxos_stat(path *byte, pathLen size, follow int32, st *[10]uint64) Errno
++
++//go:wasmimport waxos fdpath
++//go:noescape
++func waxos_fdpath(fd int32, buf *byte, bufLen size, n *size) Errno
++
++//go:wasmimport waxos fstat
++//go:noescape
++func waxos_fstat(fd int32, st *[10]uint64) Errno
++
++//go:wasmimport wasi_snapshot_preview1 poll_oneoff
++//go:noescape
++func poll_oneoff(in, out unsafe.Pointer, n size, got *size) Errno
++
++func waxosCwd() string {
++	buf := make([]byte, 4096)
++	var n size
++	if waxos_getcwd(&buf[0], size(len(buf)), &n) != 0 {
++		return ""
++	}
++	return string(buf[:n])
++}
++
++// Whether a read of stdin gives something, or its end, without waiting.
++// Go's own way is to make stdin nonblocking, but then it's that for all who have it, as the sh that started this
++func stdinReady() bool {
++	// 2 subscriptions of 48 bytes: number 1 is for fd 0, & the other is a clock that has no time to go
++	var in [12]uint64
++	in[0] = 1
++	in[1] = 1 // EVENTTYPE_FD_READ
++	in[8] = 1 // CLOCK_MONOTONIC
++	var out [8]uint64
++	var got size
++	if poll_oneoff(unsafe.Pointer(&in), unsafe.Pointer(&out), 2, &got) != 0 {
++		return true
++	}
++	for i := size(0); i < got; i++ {
++		if out[i*4] == 1 {
++			return true
++		}
++	}
++	return false
++}
++
++// Processes
++
++// ForkLock is as on Unix. Nothing needs it here, as a program only gets the fds it's to have
++var ForkLock sync.RWMutex
++
++// The words of list, each with its 0
++func waxosWords(list []string) ([]byte, error) {
++	var b []byte
++	for _, s := range list {
++		if bytealg.IndexByteString(s, 0) != -1 {
++			return nil, EINVAL
++		}
++		b = append(append(b, s...), 0)
++	}
++	return b, nil
++}
++
++// Gives spawn & exec what they take. The dir is an fd that has to be closed after
++func waxosStart(argv0 string, argv []string, dir string, env []string, files []uintptr) (args, envs []byte, fds [][2]int32, dirFd int, err error) {
++	// a name with no / would be looked for in /bin
++	if bytealg.IndexByteString(argv0, '/') == -1 {
++		argv0 = "./" + argv0
++	}
++	if len(argv) == 0 {
++		argv = []string{argv0}
++	}
++	// the first word is the path of what's started. What the program sees as its name is told apart
++	if args, err = waxosWords(append([]string{argv0}, argv[1:]...)); err != nil {
++		return
++	}
++	if envs, err = waxosWords(env); err != nil {
++		return
++	}
++	// Go keeps the current dir itself, so waxos has to be told
++	if dir == "" {
++		dir = cwd
++	}
++	if dirFd, err = Open(dir, O_RDONLY|O_DIRECTORY, 0); err != nil {
++		return
++	}
++	fds = append(fds, [2]int32{-1, int32(dirFd)})
++	for i := 0; i < len(files) || i < 3; i++ {
++		fd := int32(-1)
++		if i < len(files) {
++			fd = int32(files[i])
++		}
++		fds = append(fds, [2]int32{int32(i), fd})
++	}
++	name := argv[0]
++	waxos_arg0(unsafe.StringData(name), size(len(name)))
++	return
++}
++
++func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
++	if attr == nil {
++		attr = &ProcAttr{}
++	}
++	args, envs, fds, dirFd, err := waxosStart(argv0, argv, attr.Dir, attr.Env, attr.Files)
++	if err != nil {
++		return 0, 0, err
++	}
++	defer Close(dirFd)
++	var p int32
++	errno := waxos_spawn(unsafe.SliceData(args), size(len(args)), unsafe.SliceData(envs), int32(len(envs)), &fds[0], size(len(fds)), &p)
++	return int(p), 0, errnoErr(errno)
++}
++
++func Exec(argv0 string, argv []string, envv []string) error {
++	args, envs, fds, dirFd, err := waxosStart(argv0, argv, "", envv, []uintptr{0, 1, 2})
++	if err != nil {
++		return err
++	}
++	defer Close(dirFd)
++	return errnoErr(waxos_exec(unsafe.SliceData(args), size(len(args)), unsafe.SliceData(envs), int32(len(envs)), &fds[0], size(len(fds))))
++}
++
++const (
++	WNOHANG    = 1
++	WUNTRACED  = 2
++	WCONTINUED = 8
++	WNOWAIT    = 16
++)
++
++// As Linux has it
++type WaitStatus uint32
++
++func (w WaitStatus) Exited() bool    { return w&0x7f == 0 }
++func (w WaitStatus) Signaled() bool  { return w&0x7f != 0 && w&0x7f != 0x7f }
++func (w WaitStatus) Stopped() bool   { return w&0xff == 0x7f }
++func (w WaitStatus) Continued() bool { return w == 0xffff }
++func (w WaitStatus) CoreDump() bool  { return false }
++func (w WaitStatus) TrapCause() int  { return -1 }
++func (w WaitStatus) ExitStatus() int {
++	if !w.Exited() {
++		return -1
++	}
++	return int(w>>8) & 0xff
++}
++func (w WaitStatus) Signal() Signal {
++	if !w.Signaled() {
++		return -1 & 0xff
++	}
++	return Signal(w & 0x7f)
++}
++func (w WaitStatus) StopSignal() Signal {
++	if !w.Stopped() {
++		return -1 & 0xff
++	}
++	return Signal(w>>8) & 0xff
++}
++
++func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (wpid int, err error) {
++	var r [3]int32
++	if errno := waxos_wait(int32(pid), int32(options)|4, &r); errno != 0 {
++		return -1, errno
++	}
++	if wstatus != nil {
++		switch {
++		case r[2] == -int32(SIGCONT):
++			*wstatus = 0xffff
++		case r[2] < 0:
++			*wstatus = WaitStatus(-r[2])<<8 | 0x7f
++		case r[2] > 0:
++			*wstatus = WaitStatus(r[2])
++		default:
++			*wstatus = WaitStatus(r[1]&0xff) << 8
++		}
++	}
++	return int(r[0]), nil
++}
++
++func Kill(pid int, signum Signal) error {
++	return errnoErr(waxos_kill(int32(pid), int32(signum)))
++}
++
++func Getpid() int  { return int(waxos_getpid()) }
++func Getppid() int { return int(waxos_getppid()) }
++
++// WaxosCores is how many programs can run at once. One in Go only ever uses one
++func WaxosCores() int { return int(waxos_cores()) }
++
++//go:wasmimport waxos signal
++func waxos_signal(n, how int32) int32
++
++// Pipe also has SIGPIPE caught, as a write to a pipe nobody reads would end the program, where Go wants EPIPE.
++// Programs that never make one don't import signal, & end when what reads their output does
++func Pipe(fd []int) error {
++	if len(fd) != 2 {
++		return EINVAL
++	}
++	var p [2]int32
++	if errno := waxos_pipe(&p); errno != 0 {
++		return errno
++	}
++	fd[0], fd[1] = int(p[0]), int(p[1])
++	waxos_signal(int32(SIGPIPE), 2)
++	return nil
++}
++
++// Locks
++
++type waxosLock struct {
++	_         structs.HostLayout
++	what, pid int32
++	from, n   int64
++}
++
++const (
++	LOCK_SH = 1
++	LOCK_EX = 2
++	LOCK_NB = 4
++	LOCK_UN = 8
++)
++
++// Flock locks a whole file, for all who have this open file. Without LOCK_NB no goroutine runs while it waits
++func Flock(fd int, how int) error {
++	var l waxosLock
++	switch how &^ LOCK_NB {
++	case LOCK_SH:
++		l.what = 0
++	case LOCK_EX:
++		l.what = 1
++	case LOCK_UN:
++		l.what = 2
++	default:
++		return EINVAL
++	}
++	wait := int32(2)
++	if how&LOCK_NB != 0 {
++		wait = 1
++	}
++	return errnoErr(waxos_lock(int32(fd), wait|4, &l))
++}
++
++// Modes
++
++func Umask(mask int) int { return int(waxos_umask(int32(mask))) }
++
++// WASI has no place for the mode in its stat, so it's asked for too
++func waxosMode(st *Stat_t, w *[10]uint64) {
++	st.Mode = int(uint32(w[2]))
++	st.Uid = uint32(w[3])
++	st.Gid = uint32(w[3] >> 32)
++}
++
++func waxosPath(path string) string {
++	if !isAbs(path) {
++		return joinPath(cwd, path)
++	}
++	return path
++}
++
++func pathMode(path string, follow int32, st *Stat_t) {
++	var w [10]uint64
++	path = waxosPath(path)
++	if waxos_stat(unsafe.StringData(path), size(len(path)), follow, &w) != 0 {
++		setDefaultMode(st)
++		return
++	}
++	waxosMode(st, &w)
++}
++
++// FdMode puts the mode of an open file in st
++func FdMode(fd int, st *Stat_t) {
++	var w [10]uint64
++	if waxos_fstat(int32(fd), &w) != 0 {
++		setDefaultMode(st)
++		return
++	}
++	waxosMode(st, &w)
++}
++
++func Chmod(path string, mode uint32) error {
++	if path == "" {
++		return EINVAL
++	}
++	path = waxosPath(path)
++	return errnoErr(waxos_chmod(unsafe.StringData(path), size(len(path)), int32(mode)))
++}
++
++func Fchmod(fd int, mode uint32) error {
++	return errnoErr(waxos_fdchmod(int32(fd), int32(mode)))
++}
++
++// the path of name in the dir that's open as dirFd
++func pathAt(dirFd int, name string) string {
++	var n size
++	buf := make([]byte, 4096)
++	if isAbs(name) || waxos_fdpath(int32(dirFd), &buf[0], size(len(buf)), &n) != 0 {
++		return name
++	}
++	return joinPath(string(buf[:n]), name)
++}
++
++// ModeAt is FdMode for a name in an open dir
++func ModeAt(dirFd int, name string, follow bool, st *Stat_t) {
++	f := int32(0)
++	if follow {
++		f = 1
++	}
++	pathMode(pathAt(dirFd, name), f, st)
++}
++
++// Chmodat is Chmod for a name in an open dir. If it's a link that isn't to be followed, it fails as on Linux
++func Chmodat(dirFd int, name string, mode uint32, follow bool) error {
++	path := pathAt(dirFd, name)
++	if !follow {
++		var st Stat_t
++		if err := Lstat(path, &st); err != nil {
++			return err
++		}
++		if st.Filetype == FILETYPE_SYMBOLIC_LINK {
++			return ENOTSUP
++		}
++	}
++	return Chmod(path, mode)
++}
++
++// Mkdirat makes a dir with a mode, which WASI's own can't
++func Mkdirat(dirFd int, path string, mode uint32) error {
++	return errnoErr(waxos_mkdir(int32(dirFd), unsafe.StringData(path), size(len(path)), int32(mode)))
++}
++
++// opens a file that may have to be made, with its mode
++func waxosCreate(dirFd int32, pathPtr *byte, pathLen size, openmode int, oflags oflags, fdflags fdflags, perm uint32) (int, error) {
++	var rights int32
++	if openmode&(O_WRONLY|O_RDWR) != O_WRONLY {
++		rights |= 2
++	}
++	if openmode&(O_WRONLY|O_RDWR) != 0 {
++		rights |= 64
++	}
++	var fd int32
++	errno := waxos_open(dirFd, pathPtr, pathLen, int32(oflags), rights, int32(fdflags&(FDFLAG_APPEND|FDFLAG_NONBLOCK)), int32(perm), &fd)
++	runtime.KeepAlive(pathPtr)
++	if errno != 0 {
++		return -1, errno
++	}
++	return int(fd), nil
++}

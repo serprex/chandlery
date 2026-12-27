@@ -1,0 +1,47 @@
+# wasi-sdk: the clang for Linux that builds what's in C++ here, & the libc & libc++ those are built on. llvm/version has to be the LLVM it was made from, as clang & libunwind call each other's funcs
+sdk=35
+# what it changes in clang, which its libc++ & libunwind rely on: URL SHA-256
+sdkpatches="https://raw.githubusercontent.com/WebAssembly/wasi-sdk/wasi-sdk-$sdk/src/llvm-toolchain-pr-209282-and-pr-222747.patch c172dd800f6c614cad22e9408f12774f408c9c5d29a534d62b2ef80d4f3f5c2f
+https://raw.githubusercontent.com/WebAssembly/wasi-sdk/wasi-sdk-$sdk/src/llvm-toolchain-webp2.patch 15abe4873aa2065a25235e603e2cf37b9010e29108ca737be5f76fc469e88b43"
+sdksum=92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72
+getsdk() {
+	[ -d "$work/sdk" ] || unpack "$(fetch "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$sdk/wasi-sdk-$sdk.0-x86_64-linux.tar.gz" $sdksum)" "$work/sdk"
+}
+# has the sdk's libc start programs in the dir waxos did, not /. cwd.c goes in with its getcwd, so programs without that don't import it.
+# VERSION in the sdk says which wasi-libc it has
+cwdlibc() {
+	[ ! -f "$work/sdk/cwd" ] || return 0
+	libc=https://raw.githubusercontent.com/WebAssembly/wasi-libc/1b72a152edb329d7b8400d03d5db85ede3dd13ac
+	mkdir -p "$work/cwd/wasi"
+	c=$(fetch $libc/libc-bottom-half/sources/getcwd.c adbccf9fce000ad302aabbc238be00c1d742c18e21955a2b42200f854fa1059d)
+	cat "$c" "$molds/cwd.c" >"$work/cwd/getcwd.c"
+	c=$(fetch $libc/libc-top-half/musl/src/internal/lock.h 878c2f7465f95c38606233a8a95e85e187faafafb4732877036d03ab3398823b)
+	cp "$c" "$work/cwd/lock.h"
+	# it's included, but nothing of it is used
+	: >"$work/cwd/wasi/report-error.h"
+	for t in wasm32-wasip1 wasm32-wasip1-threads; do
+		case $t in *-threads) pthread=-pthread ;; *) pthread= ;; esac
+		"$work/sdk/bin/clang" --target=$t $pthread -O2 -Dhidden= -I"$work/cwd" -ffile-prefix-map="$work/cwd=." -c "$work/cwd/getcwd.c" -o "$work/cwd/getcwd.c.obj"
+		"$work/sdk/bin/llvm-ar" rD "$work/sdk/share/wasi-sysroot/lib/$t/libc.a" "$work/cwd/getcwd.c.obj"
+	done
+	touch "$work/sdk/cwd"
+}
+# has cmake build for WASI's $1, with that clang. Writes $1.cmake in the current dir
+toolchain() {
+	cat >"$1.cmake" <<END
+set(CMAKE_SYSTEM_NAME WASI)
+set(CMAKE_SYSTEM_VERSION 1)
+set(CMAKE_SYSTEM_PROCESSOR wasm32)
+set(CMAKE_C_COMPILER $work/sdk/bin/clang)
+set(CMAKE_CXX_COMPILER $work/sdk/bin/clang++)
+set(CMAKE_AR $work/sdk/bin/llvm-ar)
+set(CMAKE_RANLIB $work/sdk/bin/llvm-ranlib)
+set(CMAKE_C_COMPILER_TARGET $1)
+set(CMAKE_CXX_COMPILER_TARGET $1)
+set(CMAKE_FIND_ROOT_PATH $work/sdk/share/wasi-sysroot)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+END
+}

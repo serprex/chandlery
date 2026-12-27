@@ -1,0 +1,102 @@
+# Builds one tool, tests it in waxos, & on main makes a release of it, unless there's one with that tag already
+name: blob
+on:
+  workflow_call:
+    inputs:
+      tool:
+        required: true
+        type: string
+      # other tools its test needs in waxos. They're from this run if it built them, or else from their releases
+      others:
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # said, as a job skipped before this one would have it skipped too
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      name: ${{ steps.name.outputs.name }}
+      tag: ${{ steps.name.outputs.tag }}
+      test: ${{ steps.name.outputs.test }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: name
+        run: |
+          . ./molds/$TOOL/version
+          echo "name=$TOOL-$version-waxos${release:-}" >>"$GITHUB_OUTPUT"
+          echo "tag=$TOOL-$version${release:+-$release}" >>"$GITHUB_OUTPUT"
+          [ ! -d "molds/$TOOL/test" ] || echo test=1 >>"$GITHUB_OUTPUT"
+        env:
+          TOOL: ${{ inputs.tool }}
+      # large things that aren't used here
+      - name: make room
+        run: sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/dotnet /usr/share/swift; df -h /
+      - run: sudo apt-get install -y --no-install-recommends ninja-build
+      - run: ./molds/$TOOL/build.sh
+        env:
+          TOOL: ${{ inputs.tool }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: out/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.test }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: serprex/waxos
+          path: waxos
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-waxos*'
+          merge-multiple: true
+          path: out
+      - run: |
+          for x in $OTHERS; do
+            (. ./molds/$x/version && { [ -f "out/$x-$version-waxos${release:-}.tar.gz" ] || gh release download "$x-$version${release:+-$release}" -p '*.tar.gz' -D out; })
+          done
+          ./molds/test.sh "$TOOL" waxos $OTHERS
+        env:
+          TOOL: ${{ inputs.tool }}
+          OTHERS: ${{ inputs.others }}
+          GH_TOKEN: ${{ github.token }}
+
+  release:
+    needs: [build, test]
+    # one with no test/ is tested by its candle
+    if: github.ref == 'refs/heads/main' && !cancelled() && needs.build.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: out
+      # candles have the hash of what they fetch, so one that's out never changes
+      - run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::warning::$TAG is out already. For a new one, change release in its version file"
+            exit 0
+          fi
+          { echo 'For the source line of a candle:'; echo '```'
+            echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$NAME.tar.gz $(cut -d ' ' -f 1 "out/$NAME.tar.gz.sha256")"
+            echo '```'; } >notes
+          gh release create "$TAG" "out/$NAME.tar.gz" "out/$NAME.tar.gz.sha256" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes
+        env:
+          NAME: ${{ needs.build.outputs.name }}
+          TAG: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
