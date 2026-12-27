@@ -20,7 +20,13 @@ GitHub actions build packages. Refresh seedbox with:
 ./index.sh seed DIR
 ```
 
-Then add DIR/torrents/*.torrent to a BitTorrent client
+Then add DIR/torrents/*.torrent to a BitTorrent client, or have `btseed` give them. In a clone of waxos:
+
+```
+CANDLES=/path/to/chandlery/candles CPU=linux ./run.sh -l btseed -r DIR:/var/wick
+```
+
+It looks in DIR each minute, so nothing has to be restarted after a refresh. Port 6881 has to be open
 
 ## Molds
 
