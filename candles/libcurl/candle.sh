@@ -8,7 +8,8 @@ build() {
 	. /usr/lib/port.sh
 	mkdir -p "$root/usr/include/curl" "$root/usr/lib"
 	cd curl-$version
-	port-configure --disable-shared --with-mbedtls --with-ca-bundle=/etc/ssl/cert.pem --without-ca-path --without-libpsl $(printf -- '--disable-%s ' $off)
+	# port has gettimeofday, but then all that is built with libcurl would need port too. It has clock_gettime
+	ac_cv_func_gettimeofday=no port-configure --disable-shared --with-mbedtls --with-ca-bundle=/etc/ssl/cert.pem --without-ca-path --without-libpsl $(printf -- '--disable-%s ' $off)
 	edit lib/curl_config.h '/^#define CURL_OS /s/".*"/"waxos"/'
 	# curl is built with the same settings
 	cp lib/curl_config.h "$root/usr/include/curl/"

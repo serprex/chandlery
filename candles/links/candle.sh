@@ -6,7 +6,7 @@
 version=2.30
 source='https://links.twibright.com/download/links-2.30.tar.gz 7f0d54f4f7d1f094c25c9cbd657f98bc998311122563b1d757c9aeb1d3423b9e'
 needs=cacert
-tools='waxwing zlib libpng libjpeg mbedtls'
+tools='waxwing port zlib libpng libjpeg mbedtls'
 run=links
 build() {
 	cd links-2.30
@@ -18,5 +18,5 @@ build() {
 	mv l.h links.h
 	# all but the files for other systems. waxos.c has the screen, & ssl.c https
 	set -- $(ls *.c | grep -Ev '^(dos|vms|hpux|framebuf)\.c$')
-	c17 -I ../include -I . -D _XOPEN_SOURCE=800 -D HAVE_CONFIG_H -o "$root/bin/links" ../waxos.c ../ssl.c "$@" -l png -l jpeg -l mbedtls -l mbedx509 -l mbedcrypto -l z -l m
+	cc -include port/bsd.h -I ../include -I . -D HAVE_CONFIG_H -o "$root/bin/links" ../waxos.c ../ssl.c "$@" -l png -l jpeg -l mbedtls -l mbedx509 -l mbedcrypto -l z -l m
 }

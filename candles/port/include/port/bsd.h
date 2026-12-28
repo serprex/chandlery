@@ -19,7 +19,8 @@ char *strcasestr(const char *, const char *);
 int chroot(const char *), setgroups(size_t, const gid_t *);
 int usleep(unsigned);
 
-// <sys/time.h>. ITIMER_REAL is the only timer
+// <sys/time.h>. Issue 8 took these out. The time zone is left as it is, & ITIMER_REAL is the only timer
+int gettimeofday(struct timeval *restrict, void *restrict);
 #define ITIMER_REAL 0
 struct itimerval { struct timeval it_interval, it_value; };
 int setitimer(int, const struct itimerval *restrict, struct itimerval *restrict), getitimer(int, struct itimerval *);

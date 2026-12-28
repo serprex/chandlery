@@ -1,0 +1,422 @@
+== builtins
+365c365
+<  coproc [NAME] command [redirections]    source [-p path] filename [arguments>
+---
+>  coproc [NAME] command [redirections]    source [-p path] filename [argument>
+485c485
+< ./builtins11.sub: line 39: ulimit: max user processes: cannot modify limit: Invalid argument
+---
+> ./builtins11.sub: line 39: ulimit: max user processes: cannot modify limit: Operation not permitted
+status 1
+== execscript
+1d0
+< execscript: the test suite should not be run as root
+30d28
+< trap -- 'echo USR1' SIGUSR1
+31a30
+> trap -- 'echo USR1' SIGUSR1
+36d34
+< ./exec3.sub: E2BIG: error message mismatch: exec3.sub: getconf ARG_MAX failed, skipping E2BIG test
+38d35
+< trap -- 'echo USR1' SIGUSR1
+39a37
+> trap -- 'echo USR1' SIGUSR1
+54c52
+< echo: not found
+---
+> this is sh
+70,71d67
+< 0
+< 1
+73a70
+> 0
+75a73
+> 1
+83,84c81
+< exec7.sub: the test suite should not be run as root
+< testa
+---
+> testb
+95a93
+> cannot find cat with empty $PATH
+97a96
+> cannot find cat with empty $PATH with hash
+status 1
+== glob-bracket
+0a1,103
+> --- $GLOBIGNORE vs fnmatch(3) ---
+> #1: pat=ab/cd/efg        yes/yes
+> #2: pat=ab[/]cd/efg      no/no
+> #3: pat=ab[/a]cd/efg     no/no
+> #4: pat=ab[a/]cd/efg     no/no
+> #5: pat=ab[!a]cd/efg     no/no
+> #6: pat=ab[.-0]cd/efg    no/no
+> #7: pat=*/*/efg          yes/yes
+> #8: pat=*[/]*/efg        no/no
+> #9: pat=*[/a]*/efg       no/no
+> #10: pat=*[a/]*/efg       no/no
+> #11: pat=*[!a]*/efg       no/no
+> #12: pat=*[.-0]*/efg      no/no
+> #13: pat=*/*/efg          yes/yes
+> #14: pat=*[b]/*/efg       yes/yes
+> #15: pat=*[ab]/*/efg      yes/yes
+> #16: pat=*[ba]/*/efg      yes/yes
+> #17: pat=*[!a]/*/efg      yes/yes
+> #18: pat=*[a-c]/*/efg     yes/yes
+> #19: pat=ab@(/)cd/efg     yes/yes
+> #20: pat=*@(/)cd/efg      no/no
+> #21: pat=*/cd/efg         yes/yes
+> 
+> ---Tests for a slash in bracket expressions---
+> #22: pat=ab[/]ef              str=ab[/]ef          yes/yes
+> #23: pat=ab[/]ef              str=ab/ef            no/no
+> #24: pat=ab[c/d]ef            str=ab[c/d]ef        yes/yes
+> #25: pat=ab[c/d]ef            str=abcef            no/no
+> #26: pat=ab[.-/]ef            str=ab[.-/]ef        yes/yes
+> #27: pat=ab[.-/]ef            str=ab.ef            no/no
+> #28: pat=ab[[=/=]]ef          str=ab[[=/=]]ef      yes/yes
+> #29: pat=ab[[=/=]]ef          str=ab/ef            no/no
+> #30: pat=ab[[=c=]/]ef         str=ab[=/]ef         yes/yes
+> #31: pat=ab[[=c=]/]ef         str=abcef            no/no
+> #32: pat=ab[[:alpha:]/]ef     str=ab[:/]ef         yes/yes
+> #33: pat=ab[[:alpha:]/]ef     str=abxef            no/no
+> #34: pat=ab[/[abc]]ef         str=ab[/c]ef         yes/yes
+> #35: pat=ab[/[abc]]ef         str=abc]ef           no/no
+> #36: pat=ab[c[=/=]]ef         str=ab[c[=/=]]ef     yes/yes
+> #37: pat=ab[c[=/=]]ef         str=abc[=/=]ef       no/no
+> #38: pat=ab[c[=/=]]ef         str=abcef            no/no
+> #39: pat=a[b\/c]              str=a[b/c]           yes/yes
+> #40: pat=a[b\/c]              str=ab               no/no
+> #41: pat=a[b\/c]              str=ac               no/no
+> 
+> ---Tests for incomplete bracket expressions---
+> #42: pat=ab[c                 str=ab[c             yes/yes
+> #43: pat=ab[c                 str=abc              no/no
+> #44: pat=ab[c[=d=             str=ab[c[=d=         yes/yes
+> #45: pat=ab[c[=d=             str=abc              no/no
+> #46: pat=ab[c[.d              str=ab[c[.d          yes/yes
+> #47: pat=ab[c[.d              str=abc              no/no
+> #48: pat=ab[c[:alpha:         str=ab[c[:alpha:     yes/yes
+> #49: pat=ab[c[:alpha:         str=abc              no/no
+> #50: pat=ab[c-                str=ab[c-            yes/yes
+> #51: pat=ab[c-                str=abc              no/no
+> #52: pat=ab[c\                str=ab[c\            yes/yes
+> #53: pat=ab[c\                str=abc              no/no
+> #54: pat=ab[[\                str=ab[[\            yes/yes
+> #55: pat=ab[[\                str=ab[              no/no
+> 
+> --- PATSCAN vs BRACKMATCH ---
+> #56: pat=@([[.].])A])         str=]                yes/yes
+> #57: pat=@([[.].])A])         str===]A])           no/no
+> #58: pat=@([[.].])A])         str=AA])             no/no
+> #59: pat=@([[=]=])A])         str=]                no/no
+> #60: pat=@([[=]=])A])         str===]A])           yes/yes
+> #61: pat=@([[=]=])A])         str=AA])             no/no
+> 
+> --- BRACKMATCH: after match vs before match ---
+> #62: pat=[[=]=]ab]            str=a                no/no
+> #63: pat=[[.[=.]ab]           str=a                yes/yes
+> #64: pat=[[.[==].]ab]         str=a                yes/yes
+> 
+> #65: pat=[a[=]=]b]            str=a                no/no
+> #66: pat=[a[.[=.]b]           str=a                yes/yes
+> #67: pat=[a[.[==].]b]         str=a                yes/yes
+> 
+> #68: pat=[a[=]=]b]            str=b                no/no
+> #69: pat=[a[=]=]b]            str=a=]b]            yes/yes
+> #70: pat=[a[.[=.]b]           str=b                yes/yes
+> #71: pat=[a[.[=.]b]           str=ab]              no/no
+> #72: pat=[a[.[==].]b]         str=b                yes/yes
+> #73: pat=[a[.[==].]b]         str=ab]              no/no
+> 
+> --- incomplete POSIX brackets ---
+> #74: pat=x[a[:y]              str=x[               yes/yes
+> #75: pat=x[a[:y]              str=x:               yes/yes
+> #76: pat=x[a[:y]              str=xy               yes/yes
+> #77: pat=x[a[:y]              str=x[ay             no/no
+> 
+> #78: pat=x[a[.y]              str=x[               yes/yes
+> #79: pat=x[a[.y]              str=x.               yes/yes
+> #80: pat=x[a[.y]              str=xy               yes/yes
+> #81: pat=x[a[.y]              str=x[ay             no/no
+> 
+> #82: pat=x[a[=y]              str=x[               yes/yes
+> #83: pat=x[a[=y]              str=x=               yes/yes
+> #84: pat=x[a[=y]              str=xy               yes/yes
+> #85: pat=x[a[=y]              str=x[ay             no/no
+> 
+> --- MISC tests ---
+> #86: pat=a\                   str=a\               yes/yes
+status 1
+== glob-test
+2,3d1
+< glob2.sub: warning: you do not have the zh_TW.big5 locale installed;
+< glob2.sub: warning: that may cause some of these tests to fail.
+9d6
+< ./glob2.sub: line 44: warning: setlocale: LC_ALL: cannot change locale (zh_TW.big5)
+11,18c8,14
+< argv[1] = <A\u03B1B>
+< argv[1] = <Au>
+< argv[1] = <>
+< argv[1] = <a\u03B1b>
+< 0000000 141 134 165 060 063 102 061 142
+< 0000010
+< ./glob2.sub: line 65: warning: setlocale: LC_ALL: cannot change locale (zh_TW.big5)
+< /bin/bash: warning: setlocale: LC_ALL: cannot change locale (zh_TW.big5)
+---
+> argv[1] = <A£\B>
+> argv[1] = <A>
+> argv[1] = <B>
+> argv[1] = <a£\b>
+> 0000000 141 243 134 142
+> 0000004
+> ok 6
+78d73
+< glob5.sub: the test suite should not be run as root
+86,87c81,82
+< argv[1] = <./tmp/a/b>
+< argv[1] = <./tmp/a/b>
+---
+> argv[1] = <./tmp/a/*>
+> argv[1] = <./tmp/a/*>
+89c84
+< argv[1] = <./tmp/a/b>
+---
+> argv[1] = <./tmp/a/*>
+91c86
+< argv[1] = <./tmp/a/b>
+---
+> argv[1] = <./t\mp/a/*>
+97c92
+< argv[1] = <./tmp/a/b>
+---
+> argv[1] = <./tmp/a/*>
+100c95
+< argv[1] = <./tmp/a/b>
+---
+> argv[1] = <./tmp/a/b*>
+102c97
+< argv[1] = <./tmp/a/b>
+---
+> argv[1] = <./tmp/a/b*>
+107d101
+< glob6.sub: the test suite should not be run as root
+117,119c111,113
+< readable/. searchable/.
+< readable/. searchable/.
+< readable/. searchable/.
+---
+> searchable/.
+> searchable/.
+> searchable/.
+status 1
+== heredoc
+133c133
+< grep: *.c: no such file or directory
+---
+> grep: *.c: No such file or directory
+status 1
+== intl
+13a14
+> 1,0000
+18c19
+< 1.0000
+---
+> 1,0000
+23c24
+< Passed all 1318 Unicode tests
+---
+> Passed all 1770 Unicode tests
+status 1
+== invocation
+103c103
+< ./x23: bad interpreter nosuchfile
+---
+> ./invocation.tests: ./x23: nosuchfile: bad interpreter: No such file or directory
+status 1
+== new-exp
+1d0
+< new-exp.tests: the test suite should not be run as root
+655,660c654,659
+< argv[1] = <host(2)[5.3]# >
+< argv[1] = <~# >
+< argv[1] = <^A[0]~# >
+< argv[1] = <^A^G^B[0:1]~\# >
+< argv[1] = </ bash# >
+< argv[1] = <1^J/ bash# >
+---
+> argv[1] = <host(2)[5.3]$ >
+> argv[1] = <~$ >
+> argv[1] = <^A[0]~$ >
+> argv[1] = <^A^G^B[0:1]~\$ >
+> argv[1] = </ bash$ >
+> argv[1] = <1^J/ bash$ >
+status 1
+== posixexp
+224c224
+< 037: IFS = ht  nl: unset -v foo; set -- ${foo=$*}
+---
+> 037: IFS = sp  ht  nl: unset -v foo; set -- ${foo=$*}
+227c227
+< 038: IFS = ht  nl: unset -v foo; set -- ${foo="$*"}
+---
+> 038: IFS = sp  ht  nl: unset -v foo; set -- ${foo="$*"}
+230c230
+< 039: IFS = ht  nl: unset -v foo; set -- "${foo=$*}"
+---
+> 039: IFS = sp  ht  nl: unset -v foo; set -- "${foo=$*}"
+233c233
+< 040: IFS = ht  nl: foo=; set -- ${foo:=$*}
+---
+> 040: IFS = sp  ht  nl: foo=; set -- ${foo:=$*}
+236c236
+< 041: IFS = ht  nl: foo=; set -- ${foo:="$*"}
+---
+> 041: IFS = sp  ht  nl: foo=; set -- ${foo:="$*"}
+239c239
+< 042: IFS = ht  nl: foo=; set -- "${foo:=$*}"
+---
+> 042: IFS = sp  ht  nl: foo=; set -- "${foo:=$*}"
+242c242
+< 043: IFS = ht  nl: unset -v foo; set -- ${foo=$@}
+---
+> 043: IFS = sp  ht  nl: unset -v foo; set -- ${foo=$@}
+245c245
+< 044: IFS = ht  nl: unset -v foo; set -- ${foo="$@"}
+---
+> 044: IFS = sp  ht  nl: unset -v foo; set -- ${foo="$@"}
+248c248
+< 045: IFS = ht  nl: unset -v foo; set -- "${foo=$@}"
+---
+> 045: IFS = sp  ht  nl: unset -v foo; set -- "${foo=$@}"
+251c251
+< 046: IFS = ht  nl: foo=; set -- ${foo:=$@}
+---
+> 046: IFS = sp  ht  nl: foo=; set -- ${foo:=$@}
+254c254
+< 047: IFS = ht  nl: foo=; set -- ${foo:="$@"}
+---
+> 047: IFS = sp  ht  nl: foo=; set -- ${foo:="$@"}
+257c257
+< 048: IFS = ht  nl: foo=; set -- "${foo:=$@}"
+---
+> 048: IFS = sp  ht  nl: foo=; set -- "${foo:=$@}"
+status 1
+== printf
+280c280
+< 20:09:15
+---
+> 16:09:15
+283,290c283,290
+< 30-May-2010 20:09:15
+< 05/30/10 19:09:15
+< current time: 2010-05-30 08:09:15 PM
+< epoch time: 1970-01-01 12:00:00 AM +0000
+< random time: 2010-05-30 08:09:15 PM +0000
+< local time: Sun May 30 20:09:15 UTC 2010
+< Sun May 30 20:09:15 UTC 2010             date-style time
+< 05/30/10 (foo) 20:09:15                  date-style time
+---
+> 30-May-2010 16:09:15
+> 05/30/10 15:09:15
+> current time: 2010-05-30 04:09:15 PM
+> epoch time: 1969-12-31 07:00:00 PM -0500
+> random time: 2010-05-30 04:09:15 PM -0400
+> local time: Sun May 30 16:09:15 EDT 2010
+> Sun May 30 16:09:15 EDT 2010             date-style time
+> 05/30/10 (foo) 16:09:15                  date-style time
+345,358c345,373
+< ./printf6.sub: line 19: hexdump: command not found
+< ./printf6.sub: line 22: hexdump: command not found
+< ./printf6.sub: line 30: hexdump: command not found
+< ./printf6.sub: line 31: hexdump: command not found
+< ./printf6.sub: line 32: hexdump: command not found
+< ./printf6.sub: line 33: hexdump: command not found
+< ./printf6.sub: line 35: hexdump: command not found
+< ./printf6.sub: line 36: hexdump: command not found
+< ./printf6.sub: line 38: hexdump: command not found
+< ./printf6.sub: line 39: hexdump: command not found
+< ./printf6.sub: line 40: hexdump: command not found
+< ./printf6.sub: line 41: hexdump: command not found
+< ./printf6.sub: line 43: hexdump: command not found
+< ./printf6.sub: line 44: hexdump: command not found
+---
+> 0000000 000                                                            
+> 0000001
+> 0000000 000                                                            
+> 0000001
+> 0000000 340 262 207 340 262 263 340 262 277 340 262 225 340 263 206 340
+> 0000010 262 227 340 262 263 340 263 201 012                            
+> 0000019
+> 0000000 340 262 207 340 262 263 012                                    
+> 0000007
+> 0000000 340 262 207 012                                                
+> 0000004
+> 0000000 340 262 207 340 262 263 012                                    
+> 0000007
+> 0000000 040 040 340 262 207 340 262 263 012                            
+> 0000009
+> 0000000 340 262 207 340 262 263 040 040 055 055 055 012                
+> 000000c
+> 0000000 340 262 207 012                                                
+> 0000004
+> 0000000 340 262 207 012                                                
+> 0000004
+> 0000000 340 262 207 012                                                
+> 0000004
+> 0000000 340 262 207 012                                                
+> 0000004
+> 0000000 040 040 040 340 262 207 012                                    
+> 0000007
+> 0000000 340 262 207 040 040 040 055 055 055 012                        
+> 000000a
+status 1
+== redir
+170c170,171
+< 0 x =
+---
+> ./redir12.sub: line 27: unwritable-file: Permission denied
+> 1 x =
+173,177c174,183
+< 0 x =
+< after ERR trap: 0
+< after set -e: 0
+< after set -e with ERR trap: 0
+< wow this is bad
+---
+> ./redir12.sub: line 34: unwritable-file: Permission denied
+> 1 x =
+> ./redir12.sub: line 38: unreadable-file: Permission denied
+> ./redir12.sub: line 44: unwritable-file: Permission denied
+> got error ERR
+> after ERR trap: 1
+> ./redir12.sub: line 48: unwritable-file: Permission denied
+> ./redir12.sub: line 53: unreadable-file: Permission denied
+> got error ERR
+> ./redir12.sub: line 56: unreadable-file: Permission denied
+status 1
+== shopt
+313,314d312
+< ./shopt1.sub: line 19: mktemp: command not found
+< ./shopt1.sub: line 20: mktemp: command not found
+status 1
+== test
+1d0
+< test-tests: the test suite should not be run as root
+59c58
+< 0
+---
+> 1
+315c314
+< 0
+---
+> 1
+status 1
+== vredir
+107,108c107,108
+< ./vredir6.sub: line 10: /dev/null: Too many open files
+< ./vredir6.sub: line 13: /dev/null: Too many open files
+---
+> ./vredir6.sub: redirection error: cannot duplicate fd: Invalid argument
+> ./vredir6.sub: line 13: /dev/null: Invalid argument
+status 1

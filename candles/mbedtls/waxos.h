@@ -7,5 +7,7 @@
 #undef MBEDTLS_SELF_TEST
 #undef MBEDTLS_PSA_CRYPTO_STORAGE_C
 #undef MBEDTLS_PSA_ITS_FILE_C
+// Only DTLS wants timers, & these are made with gettimeofday, which Issue 8 took out
+#undef MBEDTLS_TIMING_C
 #define MBEDTLS_NO_PLATFORM_ENTROPY
 #define MBEDTLS_ENTROPY_HARDWARE_ALT

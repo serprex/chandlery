@@ -7,5 +7,7 @@ tools=posix-c-dev
 run=lua
 build() {
 	# onelua.c includes all the others
-	c17 -D LUA_USE_POSIX -o "$root/bin/lua" "lua-$commit/onelua.c"
+	# with LUA_USE_POSIX it would want _setjmp & _longjmp, which Issue 8 took out
+	c17 -D LUA_USE_POSIX -D 'LUAI_THROW(L,c)=longjmp((c)->b, 1)' -D 'LUAI_TRY(L,c,f,ud)=if (setjmp((c)->b) == 0) ((f)(L, ud))' \
+		-o "$root/bin/lua" "lua-$commit/onelua.c"
 }

@@ -10,6 +10,7 @@
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <utime.h>
 #define OK(x) ((x) ? (void)0 : (printf("t.c:%d: %s\n", __LINE__, #x), bad = 1))
@@ -50,6 +51,10 @@ int main(int argc, char **argv) {
 	char *a = alloca(MAXPATHLEN);
 	memset(a, 1, MAXPATHLEN);
 	OK(a[MAXPATHLEN - 1] == 1);
+
+	struct timeval now;
+	time_t from = time(NULL);
+	OK(!gettimeofday(&now, NULL) && now.tv_sec >= from && now.tv_sec <= time(NULL) && now.tv_usec >= 0 && now.tv_usec < 1000000);
 
 	struct itimerval t = { { 0 }, { 0, 20000 } }, left;
 	signal(SIGALRM, ring);
