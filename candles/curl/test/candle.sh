@@ -1,8 +1,8 @@
 # curl asks serve.c, over http & https, by sockets in /build, as there's no network
 tools="posix-xsi zlib mbedtls libcurl $tools" source=
 build() {
-	c17 -o serve serve.c -l mbedtls
-	c17 -o lib lib.c -l curl -l mbedtls -l z
+	c17 -o serve serve.c -l mbedtls -l mbedx509 -l mbedcrypto
+	c17 -o lib lib.c -l curl -l mbedtls -l mbedx509 -l mbedcrypto -l z
 	echo hello >hello
 	# the same, by gzip
 	printf '\037\213\010\000\000\000\000\000\000\003\313\110\315\311\311\347\002\000\040\060\072\066\006\000\000\000' >hello.gz

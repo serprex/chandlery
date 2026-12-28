@@ -1,0 +1,58 @@
+#!/bin/sh
+# c17 with XSI, the headers in /usr/include/port & libport.a. It takes c17's options, &
+#   -include FILE     has each .c file include that first, as port/gnu.h or port/bsd.h
+t= inc= n=$#
+while [ $n -gt 0 ]; do
+	a=$1
+	shift
+	n=$((n - 1))
+	case $a in
+	-include)
+		[ $n -gt 0 ] || { echo "cc: -include wants a file" >&2; exit 2; }
+		inc="$inc#include \"$1\"
+"
+		shift
+		n=$((n - 1)) ;;
+	-[DILUlo])
+		# the next one is its value
+		set -- "$@" "$a"
+		if [ $n -gt 0 ]; then
+			a=$1
+			shift
+			n=$((n - 1))
+			set -- "$@" "$a"
+		fi ;;
+	*) set -- "$@" "$a" ;;
+	esac
+done
+[ $# -gt 0 ] || exec c17
+[ "$inc" ] || exec c17 -D _XOPEN_SOURCE=800 "$@" -I /usr/include/port -l port
+
+# c17 gets a file of the same name that includes both, so .o files have the right names
+t=${TMPDIR:-/tmp}/cc.$$
+mkdir "$t" || exit 1
+trap 'rm -rf "$t"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+n=$# i=0 value=
+while [ $n -gt 0 ]; do
+	a=$1
+	shift
+	n=$((n - 1))
+	case $value$a in
+	-[DILUlo]) value=1 ;;
+	-*) value= ;;
+	1*) value= ;;
+	*.c)
+		if [ -f "$a" ]; then
+			i=$((i + 1))
+			mkdir "$t/$i"
+			case $a in /*) p=$a ;; *) p=$PWD/$a ;; esac
+			printf '%s#include "%s"\n' "$inc" "$p" >"$t/$i/${a##*/}"
+			a=$t/$i/${a##*/}
+		fi ;;
+	esac
+	set -- "$@" "$a"
+done
+# so FILE is found from here too
+c17 -D _XOPEN_SOURCE=800 "$@" -I /usr/include/port -I . -l port

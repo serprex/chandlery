@@ -20,6 +20,8 @@ GitHub actions build packages. Refresh seedbox with:
 ./index.sh seed DIR
 ```
 
+`./index.sh seed --mirror DIR` also removes packages that are no longer in the index
+
 Then add DIR/torrents/*.torrent to a BitTorrent client, or have `btseed` give them. In a clone of waxos:
 
 ```

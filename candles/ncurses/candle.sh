@@ -1,15 +1,15 @@
 # ncurses, a library for programs that draw on the terminal, with panels, menus, & forms. It has no programs: name it in tools, & build with
 # c17 -D _XOPEN_SOURCE=800 -l ncursesw, with -l panelw, -l menuw, or -l formw before that if they're used
-# The terminals it knows are in the library, so programs need no terminfo files in their box. Others are looked for in /usr/share/terminfo.
+# The terminals it knows are in the library, so programs need no terminfo files. Others are looked for in /usr/share/terminfo.
 # waxos sets TERM to vt100, which has no colors. Programs have them with TERM=xterm-256color, & show more than ASCII
 # with LC_ALL=C.UTF-8, if they call setlocale
 version=6.6
 source='https://invisible-island.net/archives/ncurses/ncurses-6.6.tar.gz 355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11'
-tools=posix-xsi
+tools='posix-xsi port'
 terminals='vt100 vt220 ansi dumb linux xterm xterm-color xterm-16color xterm-256color xterm-direct screen screen-256color
 	tmux tmux-256color rxvt-256color putty konsole-256color st-256color foot alacritty kitty ghostty'
-flags='-I ../../include -I ../ncurses -I . -I ../include -D _XOPEN_SOURCE=800 -D HAVE_CONFIG_H -D BUILDING_NCURSES -D NDEBUG -D NCURSES_STATIC'
-c() { c17 $flags "$@"; }
+flags='-I ../../include -I ../ncurses -I . -I ../include -D HAVE_CONFIG_H -D BUILDING_NCURSES -D NDEBUG -D NCURSES_STATIC'
+c() { cc $flags "$@"; }
 # what its configure & make do in include/
 headers() {
 	for f in curses.h MKterm.h.awk ncurses_dll.h termcap.h unctrl.h; do sed -f ../../headers.sed $f.in >$f; done
@@ -29,8 +29,8 @@ sources() {
 	echo | awk -f base/MKunctrl.awk bigstrings=1 >unctrl.c
 	sh -e tinfo/MKcaptab.sh awk 1 tinfo/MKcaptab.awk $caps >comp_captab.c
 	sh -e tinfo/MKuserdefs.sh awk 1 $caps >comp_userdefs.c
-	sh -e tty/MKexpanded.sh "c17 -E $flags" >expanded.c
-	sh -e base/MKlib_gen.sh "c17 -E $flags" awk generated <../include/curses.h >lib_gen.c
+	sh -e tty/MKexpanded.sh "cc -E $flags" >expanded.c
+	sh -e base/MKlib_gen.sh "cc -E $flags" awk generated <../include/curses.h >lib_gen.c
 	USE_SIGWINCH=1 sh tinfo/MKkeys_list.sh $caps | sort >keys.list
 	awk -f base/MKkeyname.awk use_sigwinch=1 bigstrings=1 keys.list >lib_keyname.c
 	c -o make_keys -D USE_BUILD_CC tinfo/make_keys.c
@@ -46,7 +46,7 @@ library() {
 		shift
 		set -- "$@" "../$f"
 	done
-	(cd o && c17 $flags -I ../../ncurses -I .. -I ../../include -I ../../menu -I ../../../include -c "$@" && ar -rc "$to" *.o)
+	(cd o && cc $flags -I ../../ncurses -I .. -I ../../include -I ../../menu -I ../../../include -c "$@" && ar -rc "$to" *.o)
 }
 # fallback.c has the terminals. A first library without them is for tic & infocmp, which make it & aren't kept
 fallback() {
@@ -79,6 +79,9 @@ build() {
 	files="$files fallback.c trace/lib_trace.c trace/varargs.c trace/visbuf.c"
 	fallback
 	library "$root/usr/lib" ncursesw $files
+	# it asks for the terminal's size with ioctl. With that in it, programs don't need port
+	ar -x /usr/lib/libport.a ioctl.o
+	ar -r "$root/usr/lib/libncursesw.a" ioctl.o
 	for l in panel menu form; do
 		cd ../$l
 		library "$root/usr/lib" ${l}w $(ls *.c | grep -v _trace)

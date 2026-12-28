@@ -1,5 +1,5 @@
-# ii talks to server.sh. posix-c-dev is first, so that /etc/passwd is ii's
-tools="posix-c-dev $tools" source= wants=net
+# ii talks to server.sh
+tools="$tools posix-c-dev" source= wants=net
 build() {
 	# until_ CMD ..: waits for it to be true, for 20 s at most
 	until_() {
@@ -13,7 +13,7 @@ build() {
 	c17 -o serve serve.c
 	./serve port sh server.sh 2>log &
 	until_ test -s port
-	ii -s localhost -p "$(cat port)" -n wax -f "Wax Wing" >ii.log 2>&1 &
+	ii -i irc -s localhost -p "$(cat port)" -n wax -f "Wax Wing" >ii.log 2>&1 &
 	d=irc/localhost
 	until_ grep -q Welcome $d/out
 	echo "/j #birds" >$d/in

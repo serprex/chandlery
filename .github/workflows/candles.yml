@@ -69,7 +69,7 @@ jobs:
       - id: build
         run: |
           CANDLES=$PWD/candles ./waxos/build.sh "$NAME"
-          version=$(. "./candles/$NAME/candle.sh"; echo "$version")
+          version=$(./index.sh version "$NAME")
           # those it's built with are there too
           file=$(ls waxos/out/candles/"$NAME-$version"-*.tar.gz)
           echo "file=$file" >>"$GITHUB_OUTPUT"

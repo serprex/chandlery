@@ -4,7 +4,6 @@
 version=1.8.7-r2
 source='https://github.com/saitoha/libsixel/archive/refs/tags/v1.8.7-r2.tar.gz 1b083d1d4e53b0017ca3b63d43207ce70001dd229d856a72f4f953c6958a1f0e'
 tools='posix-xsi zlib libpng'
-wants=cwd
 build() {
 	cd libsixel-1.8.7-r2
 	mkdir -p "$root/usr/include" "$root/usr/lib"

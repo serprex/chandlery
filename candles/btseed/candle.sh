@@ -2,7 +2,6 @@
 # Its run is the daemon, at port 6881. More flags can follow
 version=1
 tools=waxwing
-wants='net /etc/resolv.conf /var/wick'
 run=btseed
 build() {
 	wa sha256.wa sha256.o

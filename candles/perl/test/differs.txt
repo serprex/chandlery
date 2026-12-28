@@ -13,7 +13,6 @@ dist/Net-Ping/t/110_icmp_inst.t: no raw sockets
 dist/Net-Ping/t/500_ping_icmp.t: no raw sockets
 dist/IO/t/io_sock.t: writing to a socket the other end has closed is SIGPIPE the first time too
 t/io/errno.t: 9 to 16, stdio leaves ENOTTY in errno
-dist/Storable/t/store.t: it wants more memory than 32 bits can have
 
 ext/File-Glob/t/basic.t: 4, HOME is /, so ~ with a / after it is // there
 

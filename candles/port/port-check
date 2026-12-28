@@ -1,0 +1,52 @@
+#!/bin/sh
+# port-check CONFIG [FILE ..]: what a config.h made by hand, or perl's config.sh, has wrong about functions & headers here
+# FILEs are the config.h.in or the source, which have names that CONFIG may not mention. It's 1 if anything was found
+#   + NAME     is here, & CONFIG says it isn't
+#   - NAME     CONFIG says it's here, & no library or header has that word. A check of something else can have such a name too
+#   ? NAME     is here, a FILE asks about it, & CONFIG doesn't mention it
+[ $# -gt 0 ] || { sed -n '2,6s/^# *//p' "$0" >&2; exit 2; }
+t=${TMPDIR:-/tmp}/port-check.$$
+mkdir "$t" || exit 2
+trap 'rm -rf "$t"' EXIT
+export LC_ALL=C
+for l in /usr/lib/lib*.a; do nm -gP "$l" 2>&1; done | awk '$2 ~ /^[TDBRC]$/ { print $1 }' >"$t/here"
+(
+	cd /usr/include
+	find . -name '*.h' | sed 's,^\./,,; s,^port/,,' >>"$t/here"
+	find . -name '*.h' -exec cat {} + | tr -cs 'A-Za-z0-9_' '\n' | sort -u >"$t/words"
+)
+config=$1
+shift
+[ $# -eq 0 ] || cat "$@" | tr -cs 'A-Za-z0-9_' '\n' | grep '^HAVE_' | sort -u >"$t/asked"
+[ -f "$t/asked" ] || : >"$t/asked"
+awk -v here="$t/here" -v words="$t/words" -v asked="$t/asked" '
+	function say(mark, k) { print mark, k; bad = 1 }
+	function is(k, yes) {
+		said[k] = 1
+		if (yes && !(k in has) && !(k in word)) say("-", k)
+		if (!yes && k in has) say("+", k)
+	}
+	BEGIN {
+		while ((getline n <here) > 0) {
+			k = toupper(n)
+			gsub(/[^A-Z0-9]/, "_", k)
+			has["HAVE_" k] = 1
+			# perl has d_NAME for functions, & i_sysfile for sys/file.h
+			if (n ~ /\.h$/) { n = tolower(n); sub(/\.h$/, "", n); gsub(/[^a-z0-9]/, "", n); has["i_" n] = 1 }
+			else has["d_" n] = 1
+		}
+		while ((getline n <words) > 0) { word["HAVE_" toupper(n)] = word["HAVE_STRUCT_" toupper(n)] = word["HAVE_DECL_" toupper(n)] = word["d_" n] = 1 }
+	}
+	match($0, /^[\/* \t]*#[ \t]*(define|undef)[ \t]+HAVE_[A-Za-z0-9_]+/) {
+		k = substr($0, RSTART, RLENGTH)
+		v = substr($0, RLENGTH + 1)
+		yes = $0 ~ /^[ \t]*#[ \t]*define/ && v !~ /^[ \t]+0/
+		sub(/.*[ \t]/, "", k)
+		is(k, yes)
+	}
+	match($0, /^[di]_[A-Za-z0-9_]+=/) { is(substr($0, 1, RLENGTH - 1), $0 ~ /define/) }
+	END {
+		while ((getline k <asked) > 0) if (k in has && !(k in said)) say("?", k)
+		exit bad
+	}
+' "$config"

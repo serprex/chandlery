@@ -8,23 +8,27 @@ on d_lrint d_lroundl d_lround d_mbrlen d_mbrtowc d_memmem d_mkostemp d_nan d_nan
 on d_nexttoward d_nl_langinfo_l d_openat d_pipe2 d_remainder d_remquo d_renameat d_rint d_round d_scalbn d_setenv d_snprintf
 on d_seekdir d_sockatmark d_strerror_l d_strerror_r d_strlcat d_strlcpy d_strnlen d_strxfrm_l d_telldir d_telldirproto d_tgamma d_towlower d_towupper d_trunc
 on d_gethbyaddr d_gethbyname d_unlinkat d_uselocale d_wcrtomb d_wcscmp d_wcsxfrm
+on d_sched_yield d_mmap d_msync d_munmap d_mprotect d_msg d_msgctl d_msgget d_msgrcv d_msgsnd d_sem d_semctl d_semctl_semun d_semget d_semop
+on d_shm d_shmat d_shmatprototype d_shmctl d_shmdt d_shmget
+# & in port
+on d_flock d_flockproto d_getitimer d_setitimer d_usleep d_usleepproto
 # Functions that aren't, as they are neither in POSIX nor XSI, or libc has none yet
 off d_builtin_choose_expr d_builtin_expect d_chroot d_clearenv d_crypt d_csh d_cuserid d_dlerror d_faststdio d_finite d_finitel
-off d_flock d_flockproto d_fstatfs d_getitimer d_getmntent d_getpagsz d_getprior d_getspnam d_gnulibc
-off d_hasmntopt d_inetaton d_isascii d_isinfl d_isnanl d_j0l d_madvise d_mmap d_mprotect d_msg d_msync d_munmap d_nice d_open3
-off d_prctl d_prctl_set_name d_procselfexe d_pthread_attr_setscope d_sbrkproto d_sched_yield d_sem d_setgrps d_setitimer
-off d_setlinebuf d_setpgrp d_setprior d_setregid d_setresgid d_setresuid d_setreuid d_shmatprototype d_shm d_statfs_s d_strtoq
-off d_strtouq d_syscallproto d_syscall d_syserrlst d_ualarm d_usleepproto d_usleep d_ustat d_wait4
-off d_msgctl d_msgget d_msgrcv d_msgsnd d_semctl d_semctl_semid_ds d_semctl_semun d_semget d_semop d_shmat d_shmctl d_shmdt d_shmget
+off d_fstatfs d_getmntent d_getpagsz d_getprior d_getspnam d_gnulibc
+off d_hasmntopt d_inetaton d_isascii d_isinfl d_isnanl d_j0l d_madvise d_nice d_open3
+off d_prctl d_prctl_set_name d_procselfexe d_pthread_attr_setscope d_sbrkproto d_setgrps
+off d_setlinebuf d_setpgrp d_setprior d_setregid d_setresgid d_setresuid d_setreuid d_statfs_s d_strtoq
+off d_strtouq d_syscallproto d_syscall d_syserrlst d_ualarm d_ustat d_wait4
+off d_semctl_semid_ds
 off d_dlopen d_qgcvt d_libm_lib_version d_msg_proxy
 # stdio's insides are its own, & Perl has its own buffers anyway
 off d_stdiobase d_stdio_ptr_lval d_stdio_ptr_lval_sets_cnt d_stdstdio usefaststdio
 d_Gconvert=sprintf((b),"%.*g",(n),(x))
-# Headers. sys/ioctl.h & utime.h are in include/
-on i_fcntl i_stdbool i_wchar i_wctype
-off i_crypt i_dlfcn i_mntent i_pthread i_shadow i_sysdir i_sysfile i_syslog i_sysmount i_sysparam i_sysstatfs i_sysvfs i_ustat
+# Headers. sys/file.h, sys/ioctl.h & utime.h are port's
+on i_fcntl i_sysfile i_stdbool i_wchar i_wctype
+off i_crypt i_dlfcn i_mntent i_pthread i_shadow i_sysdir i_syslog i_sysmount i_sysparam i_sysstatfs i_sysvfs i_ustat
 h_fcntl=true
-h_sysfile=false
+h_sysfile=true
 # Types. Integers have 64 bits, though a long has 32
 on use64bitint
 off d_nv_preserves_uv

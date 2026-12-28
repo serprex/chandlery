@@ -55,7 +55,10 @@ build() {
 	is "$(xargs <got)" "q x"
 	# what it cannot do says so
 	r module load /none.so 2>&1 | grep -q "^ERR Error loading"
-	if redis-server --port 7009 --syslog-enabled yes >log.x 2>&1; then exit 1; fi
+	# a test can't write to /var/log, so this only has the settings
+	start 7009 --save "" --syslog-enabled yes --syslog-facility local3
+	is "$(redis-cli -p 7009 config get syslog-facility | tr -d "\r" | xargs)" "syslog-facility local3"
+	redis-cli -p 7009 shutdown nosave
 
 	# a replica gets a snapshot, which a fork writes, & then what changes
 	start 7002 --save "" --dbfilename two.rdb --replicaof "127.0.0.1 7001"

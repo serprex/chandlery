@@ -15,8 +15,6 @@ my %skip = map { $_ => 1 } qw(Amiga-ARexx Amiga-Exec DB_File Devel-PPPort GDBM_F
 	Thread-Semaphore VMS-DCLsym VMS-Filespec VMS-Stdio Win32 Win32API-File Win32CORE XS-APItest XS-Typemap threads threads-shared);
 my %name = ('PathTools' => 'Cwd', 'Scalar-List-Utils' => 'List::Util');
 my @encode = qw(Byte CN EBCDIC JP KR Symbol TW Unicode);
-# what isn't in POSIX's headers
-my %define = ('Socket' => '-D PF_UNSPEC=AF_UNSPEC -D PF_INET=AF_INET -D PF_INET6=AF_INET6 -D PF_UNIX=AF_UNIX');
 
 sub name_of {
 	my $d = shift;
@@ -80,7 +78,7 @@ sub xs {
 		open my $p, '-|', $perl, "-I$top/lib", "-I$top/../mm", '-e', <<'P' or die;
 			BEGIN { unshift @INC, grep { m,/mm$, } @INC }
 			use Config;
-			tied(%Config)->{ccflags} .= ' -I ' . ($INC[0] =~ s,mm$,include,r);
+			tied(%Config)->{ccflags} .= ' -I /usr/include/port -I ' . ($INC[0] =~ s,mm$,include,r);
 			$ENV{PERL_CORE} = 1;
 			@ARGV = ('PERL_CORE=1', 'LINKTYPE=static');
 			open my $out, '>&', \*STDOUT; open STDOUT, '>&', \*STDERR;
@@ -114,10 +112,9 @@ P
 	my $flags = join ' ', map { $_ // '' } @$mm{qw(DEFINE INC)};
 	$flags =~ s/\$\(PERL_INC\)/$top/g;
 	$flags =~ s/\$\(LIBC\)//g;
-	$flags .= ' ' . ($define{$mm->{NAME}} // '');
 	unlink glob('*.o');
 	# the shell, as DEFINE is quoted for it
-	run("c17 -c $flags -I $top/../include -I $top -D _XOPEN_SOURCE=800 -D 'VERSION=\"$v\"' -D 'XS_VERSION=\"$v\"' @c");
+	run("cc -c $flags -I $top/../include -I $top -D 'VERSION=\"$v\"' -D 'XS_VERSION=\"$v\"' @c");
 	open my $o, '>', 'built' or die;
 	print $o "$_\n" for $mm->{NAME}, map { "$d/" . s/c$/o/r } @c;
 	close $o or die;

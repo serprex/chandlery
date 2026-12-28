@@ -19,7 +19,7 @@ build() {
 # It gets a page over https, & none whose certificate is bad. Its list of roots is a file of its own, so it runs in a box here whose root has ours.
 # There example.com is this computer too, so nothing goes outside
 https() {
-	c17 -D _XOPEN_SOURCE=800 -o tls tls.c -l mbedtls
+	c17 -D _XOPEN_SOURCE=800 -o tls tls.c -l mbedtls -l mbedx509 -l mbedcrypto
 	./tls
 	mkdir -p r/bin r/etc/ssl
 	cp /bin/links r/bin/

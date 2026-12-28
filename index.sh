@@ -7,13 +7,21 @@
 #   ./index.sh changed BUILT        prints the names of candles that aren't in it as they are now, or are built with one that changed
 #   ./index.sh add BUILT [FILE ..]  puts candles in it, in place of those with the same names, & leaves out those with no recipe here
 #   ./index.sh sign BUILT KEYFILE   prints the index of it, signed with the private key in KEYFILE, which openssl genpkey -algorithm SLH-DSA-SHA2-128s made
+#   ./index.sh version NAME         prints the version of that candle
 #   ./index.sh seed DIR             gets the files of the index on GitHub Pages that DIR lacks, with gh, & makes DIR/torrents, with a .torrent for each
+#   ./index.sh seed --mirror DIR    also removes files & torrents that are no longer in the index. Files without a .torrent are kept
 set -eu
 export LC_ALL=C
 usage() { sed -n '/^#   \.\/index/s/^# *//p' "$0" >&2; exit 2; }
 [ $# -gt 1 ] || usage
 do=$1
-case $do in changed | add | sign | seed) ;; *) usage ;; esac
+case $do in changed | add | sign | version | seed) ;; *) usage ;; esac
+mirror=
+if [ "$do $2" = "seed --mirror" ]; then
+	mirror=1
+	shift
+	[ $# -gt 1 ] || usage
+fi
 # whole paths, as the rest is run from the top dir
 whole() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 built=$(whole "$2")
@@ -58,13 +66,13 @@ info() {
 }
 
 # setting NAME WHAT: one setting of a recipe
-setting() { (tools= needs=; . "./candles/$1/candle.sh"; eval "echo \$$2"); }
-# with NAME: sets all to it & the candles it's built with, & what those need
+setting() { (version= source= tools= needs= from=; . "./candles/$1/candle.sh"; eval "echo \$$2"); }
+# with NAME: sets all to it, the candles it's built with, what those need, & the one it has its version & source from
 with() {
 	case " $all " in *" $1 "*) return ;; esac
 	[ -f "candles/$1/candle.sh" ] || return 0
 	all="$all $1"
-	for x in $(setting "$1" tools) $(setting "$1" needs); do with "$x"; done
+	for x in $(setting "$1" tools) $(setting "$1" needs) $(setting "$1" from); do with "$x"; done
 }
 # recipe NAME: a hash of what git has of those, but for tests
 recipe() {
@@ -73,11 +81,24 @@ recipe() {
 	for x in $all; do git ls-files -s -- "candles/$x" ":!candles/$x/test"; done | sort | sum
 }
 
+if [ $do = version ]; then
+	[ $# = 0 ] || usage
+	name=${built##*/}
+	version=$(setting "$name" version)
+	[ "$version" ] || version=$(setting "$(setting "$name" from)" version)
+	echo "$version"
+	exit
+fi
 if [ $do = seed ]; then
+	[ $# = 0 ] || usage
 	mkdir -p "$built/torrents"
-	curl -fsS https://serprex.github.io/chandlery/index | awk 'NF == 6' >"$t/index"
+	curl -fsS -o "$t/all" https://serprex.github.io/chandlery/index
+	awk 'NF == 6' "$t/all" >"$t/index"
+	# else --mirror would remove all
+	[ -s "$t/index" ] || { echo "index.sh: the index has no candles" >&2; exit 1; }
 	while read -r name version key size root magnet; do
 		file=${magnet##*&dn=}
+		echo "$file" >>"$t/files"
 		torrent=$built/torrents/$file.torrent
 		[ ! -f "$built/$file" ] || [ ! -f "$torrent" ] || continue
 		if [ ! -f "$built/$file" ]; then
@@ -103,6 +124,17 @@ if [ $do = seed ]; then
 		[ -f "$built/$file" ] || mv "$t/new/$file" "$built/"
 		mv "$t/torrent" "$torrent"
 	done <"$t/index"
+	if [ "$mirror" ]; then
+		for torrent in "$built"/torrents/*.torrent; do
+			file=${torrent##*/}
+			file=${file%.torrent}
+			! grep -qxF -e "$file" "$t/files" || continue
+			echo "removing $file"
+			# .torrent goes last, so if this is stopped between them the next run still finds it
+			rm -f "$built/$file"
+			rm -f "$torrent"
+		done
+	fi
 	echo "$(($(ls "$built/torrents" | wc -l))) torrents are in $built/torrents"
 	exit
 fi

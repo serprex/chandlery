@@ -2,8 +2,7 @@
 version=5.42.0
 source='https://www.cpan.org/src/5.0/perl-5.42.0.tar.gz e093ef184d7f9a1b9797e2465296f55510adb6dab8842b0c3ed53329663096dc'
 needs=posix
-tools=posix-xsi
-wants='cwd net /etc/resolv.conf'
+tools='posix-xsi port'
 run='perl -dE0'
 # config is what differs from the config that Perl has for 32 bit ARM
 configure() {
@@ -24,18 +23,17 @@ configure() {
 	sh ./config_h.SH
 	echo '#include "waxos.h"' >>config.h
 }
-c() { c17 -I ../include -I . -D _XOPEN_SOURCE=800 -D NO_ENV_ARRAY_IN_MAIN "$@"; }
+c() { cc -I ../include -I . -D NO_ENV_ARRAY_IN_MAIN "$@"; }
 # all of Perl but its modules, & miniperl, which builds those
 core() {
 	c -o makemap generate_uudmap.c
 	./makemap uudmap.h bitcount.h mg_data.h
 	echo '#define PERL_GIT_UNPUSHED_COMMITS' >git_version.h
-	cp ../hosts.c .
 	# vutil.c is included by util.c
 	c -c -D PERL_CORE $(ls *.c | grep -Ev '^(generate_uudmap|malloc|vutil|perl|op|universal|miniperlmain|perlmain)\.c$')
 	mkdir -p mini
 	(cd mini && for f in perl op universal miniperlmain; do
-		c17 -I ../../include -I .. -D _XOPEN_SOURCE=800 -D NO_ENV_ARRAY_IN_MAIN -c -D PERL_CORE -D PERL_IS_MINIPERL -D PERL_EXTERNAL_GLOB ../$f.c
+		cc -I ../../include -I .. -D NO_ENV_ARRAY_IN_MAIN -c -D PERL_CORE -D PERL_IS_MINIPERL -D PERL_EXTERNAL_GLOB ../$f.c
 	done)
 	c -o miniperl *.o mini/*.o
 	c -c -D PERL_CORE -D 'PERL_BUILD_DATE=""' perl.c op.c universal.c

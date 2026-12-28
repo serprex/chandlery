@@ -3,7 +3,6 @@
 #                       to the screen. Drag to move it, & q or escape quits
 version=1
 tools='waxwing zlib libpng libjpeg'
-wants='cwd screen'
 build() {
 	c17 -D _POSIX_C_SOURCE=202405 -o "$root/bin/pix" pix.c -l png -l jpeg -l z -l m
 }

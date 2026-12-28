@@ -41,6 +41,6 @@ build() {
 	wait %1
 	grep -q "^Requests: " log
 	is "$(grep -c "GET /big HTTP/1.1\" 200" requests)" 4
-	# those it cannot do say so
-	for x in --syslog --chroot; do if darkhttpd www --port 0 $x >log 2>&1; then exit 1; fi; done
+	# --chroot is one it cannot do, & it says so
+	if darkhttpd www --port 0 --chroot >log 2>&1; then exit 1; fi
 }

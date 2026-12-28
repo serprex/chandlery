@@ -1,6 +1,5 @@
 # yash's own tests of POSIX, less those that need a terminal. differs.txt has those known to fail. On Linux yash fails none:
 #   ppid        uses ps -o ppid= PID, which isn't POSIX
-#   tilde       root's home is /, & ~root/ is / then, not //
 sh=/bin/yash	# or /bin/sh, which has them test wash
 build() {
 	cd ../yash-$version/tests

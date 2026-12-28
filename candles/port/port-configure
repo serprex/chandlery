@@ -1,0 +1,13 @@
+#!/bin/sh
+# port-configure [OPTION ..]: runs ./configure, made by autoconf, with cc. It's told what it can't find by itself here:
+# - which functions there are. It looks for one by calling it as char NAME(), & the linker refuses a call with the wrong types.
+#   So it's changed to only take the function's address
+# - the name of the system, as config.guess doesn't know waxos
+# - for libtool, where ld is, & how long a command can be, as it tries longer ones till wash is out of memory
+# - not to have the compiler list what each file includes, which only helps those who build again after a change
+# An answer can be set by the recipe, as ac_cv_func_NAME=no port-configure ..
+t=${TMPDIR:-/tmp}/port-configure.$$
+sed 's/^return \([A-Za-z_$][A-Za-z0-9_]*\) ();$/return \1 != 0;/' configure >"$t" && cat "$t" >configure || exit 1
+rm "$t"
+export LC_ALL=C lt_cv_path_LD=${lt_cv_path_LD-/bin/ld} lt_cv_sys_max_cmd_len=${lt_cv_sys_max_cmd_len-65536}
+CC=${CC-cc} exec ./configure --build=wasm32-unknown-none --host=wasm32-unknown-none --disable-dependency-tracking "$@"
