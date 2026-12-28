@@ -1,11 +1,14 @@
 # luwa [script [args..]]: Lua, by luwa's runtime, $WAXLIB/luwa.wasm (default /lib), run unchanged.
 # It imports "".host(op, a, b), which takes Lua values, & a few more; we export those, made of WASI &
 # waxos calls, so waxos needs nothing of luwa's own. We read Lua values with luwa's exports, got with
-# waxos.export_func, & copy bytes between its jitmem & our memory with waxos.mem_read & mem_write.
+# waxos.export_func. Its jitmem is our second memory, so memory.copy takes bytes from one to the other.
 # Files are buffered here like C's stdio. Hot functions are compiled by luwa into a module in jitmem,
 # which we make with waxos.module_new & instantiate, linking its rt.* to luwa & the rest to us
 memory memory 18
 export memory
+# at least as many pages as luwa.wasm asks for
+memory jitmem 16
+export jitmem
 include "../../layers/base/wasi.wa"
 
 import func environ_sizes_get:i32 "wasi_snapshot_preview1" "environ_sizes_get" n:i32 size:i32
@@ -25,8 +28,6 @@ import func module_new:i32 "waxos" "module_new" p:i32 n:i32
 import func module_error:i32 "waxos" "module_error" h:i32 p:i32 n:i32
 import func instantiate:i32 "waxos" "instantiate" h:i32 rt:i32 base:i32 tbase:i32
 import func export_func:funcref "waxos" "export_func" h:i32 p:i32 n:i32 like:funcref
-import func mem_read:i32 "waxos" "mem_read" h:i32 from:i32 to:i32 n:i32
-import func mem_write:i32 "waxos" "mem_write" h:i32 to:i32 from:i32 n:i32
 import func mdrop "waxos" "drop" h:i32
 import func msin:f64 "math" "sin" a:f64
 import func mcos:f64 "math" "cos" a:f64
@@ -341,14 +342,14 @@ func strget:i32:i32 v:eqref
 	v xstrlen call_ref fe_i =n
 	v xstrtomem call_ref fe_i =at
 	n alloc =p
-	rt at p n mem_read drop
+	p at n memory.copy mem=memory,jitmem
 	p n
 end
 
 func newstr:eqref p:i32 n:i32
 	local at:i32
 	n xmemroom call_ref fi_i =at
-	rt at p n mem_write drop
+	at p n memory.copy mem=jitmem,memory
 	n xmemtostr call_ref fi_e
 end
 
@@ -436,19 +437,44 @@ func hasnl:i32 p:i32 n:i32
 	0
 end
 
-func fwrite:i32 f:i32 p:i32 n:i32
+# gets f ready to write n bytes, which then fit in its buffer unless they're BUFSIZ or more
+func wready:i32 f:i32 n:i32
 	has f FL_W ! if EBADF ferr return end
 	f dropread if -1 return end
-	F_WL f i32.load n + BUFSIZ >u if
-		f fflush if -1 return end
-	end
-	n BUFSIZ >=u if F_FD f i32.load p n fdwrite return end
-	wbuf f F_WL f i32.load + p n memory.copy
+	F_WL f i32.load n + BUFSIZ >u if f fflush return end
+	0
+end
+
+# n bytes were put at the end of what's in f's buffer
+func wrote:i32 f:i32 n:i32
+	local p:i32
+	wbuf f F_WL f i32.load + =p
 	F_WL f F_WL f i32.load n + i32.store
 	F_VB f i32.load VB_NO == F_VB f i32.load VB_LINE == p n hasnl & | if
 		f fflush return
 	end
 	0
+end
+
+func fwrite:i32 f:i32 p:i32 n:i32
+	f n wready if -1 return end
+	n BUFSIZ >=u if F_FD f i32.load p n fdwrite return end
+	wbuf f F_WL f i32.load + p n memory.copy
+	f n wrote
+end
+
+# writes a Lua string. A short one goes from jitmem right to f's buffer
+func fwritestr:i32 f:i32 v:eqref
+	local n:i32 p:i32
+	v xstrlen call_ref fe_i =n
+	f n wready if -1 return end
+	n BUFSIZ >=u if
+		v strget =n =p
+		F_FD f i32.load p n fdwrite return
+	end
+	v xstrtomem call_ref fe_i =p
+	wbuf f F_WL f i32.load + p n memory.copy mem=memory,jitmem
+	f n wrote
 end
 
 # reads more: 1, 0 at end of file, -1 on an error
@@ -849,14 +875,14 @@ func host:eqref op:eqref a:eqref b:eqref
 	heapat =top
 	op strget =opn =opp
 	a argof =an =ap =ai =ak
-	b argof =bn =bp =bi =bk
 	opp opn S_ERRMSG opis opp opn S_ERRNO opis | ! if 0 =err end
 	opp opn S_WRITE opis if
 		ai fileof :=f
 		0 <s if bad return end
-		f bp bn fwrite if bad return end
+		f b fwritestr if bad return end
 		good return
 	end
+	b argof =bn =bp =bi =bk
 	opp opn S_READ opis if
 		ai fileof :=f
 		0 <s if bad return end
@@ -1068,7 +1094,7 @@ func flushjit
 	end
 	xjitend call_ref fv_i =len
 	len alloc =code
-	rt begin code len mem_read drop
+	code begin len memory.copy mem=memory,jitmem
 	# a module that won't compile is a bug in the JIT. Keep interpreting
 	code len module_new :=h
 	0 <s if h jitfail return end
