@@ -1,0 +1,13 @@
+timedwait ok
+n 160000 a 160000 sum 280 tl 7
+joins bad 0
+t gave 0
+1 2 turns 4000
+w gave 0
+turns 8000
+p gave 0
+/t/e: wasm trap: unreachable
+e gave 1
+e x gave 5
+300 at once
+e x y gave 0

@@ -8,7 +8,7 @@
 #   ./index.sh add BUILT [FILE ..]  puts candles in it, in place of those with the same names, & leaves out those with no recipe here
 #   ./index.sh sign BUILT KEYFILE   prints the index of it, signed with the private key in KEYFILE, which openssl genpkey -algorithm SLH-DSA-SHA2-128s made
 #   ./index.sh version NAME         prints the version of that candle
-#   ./index.sh seed DIR             gets the files of the index on GitHub Pages that DIR lacks, with gh, & makes DIR/torrents, with a .torrent for each
+#   ./index.sh seed DIR             gets the files of the index on GitHub Pages that DIR lacks, from the release named candles, & makes DIR/torrents, with a .torrent for each
 #   ./index.sh seed --mirror DIR    also removes files & torrents that are no longer in the index. Files without a .torrent are kept
 set -eu
 export LC_ALL=C
@@ -103,7 +103,8 @@ if [ $do = seed ]; then
 		[ ! -f "$built/$file" ] || [ ! -f "$torrent" ] || continue
 		if [ ! -f "$built/$file" ]; then
 			echo "getting $file"
-			gh run download -R serprex/chandlery -n "$file" -D "$t/new" </dev/null
+			mkdir -p "$t/new"
+			curl -fsSL --retry 3 -o "$t/new/$file" "https://github.com/serprex/chandlery/releases/download/candles/$file"
 		else mkdir -p "$t/new"; cp "$built/$file" "$t/new/"; fi
 		[ "$(root "$t/new/$file")" = "$root" ] || { echo "index.sh: $file isn't what the index has" >&2; exit 1; }
 		info "$file" "$size" "$root" >"$t/info"

@@ -1,21 +1,18 @@
 //! wasi-threads IN OUT: has a program built for `wasm32-wasip1-threads` use waxos' threads.
 //!
 //! WASI's start a new instance, which waxos has no way to do. `waxos.thread_new` copies the one there is.
-//! `memory.atomic.wait` becomes `waxos.thread_wait`. Globals aren't set back to their first values, as wasi-libc
+//! Globals aren't set back to their first values, as wasi-libc
 //! sets those it has. See plans/pthreads/parallel.md in waxos.
 
 use std::error::Error;
 use wasm_encoder::reencode::{self, Reencode, utils};
 use wasm_encoder::{
     CodeSection, ElementSection, ExportSection, FunctionSection, GlobalSection, ImportSection,
-    Instruction, MemorySection, MemoryType, Module, SectionId, TypeSection,
+    MemorySection, MemoryType, Module, SectionId, TypeSection,
 };
-use wasmparser::{ExternalKind, FunctionBody, Operator, Parser, Payload, TypeRef};
+use wasmparser::{ExternalKind, Parser, Payload, TypeRef};
 
 type Res<T> = Result<T, reencode::Error>;
-
-/// funcs the shim imports from waxos, which take the place of `thread-spawn`
-const NEW: u32 = 4;
 
 /// What a module has, as numbers in it as it was
 #[derive(Default)]
@@ -70,48 +67,33 @@ fn look(wasm: &[u8]) -> Result<Has, Box<dyn Error>> {
     Ok(has)
 }
 
-/// Shim's parts, put after program's own
-struct Shim<'a> {
-    wasm: &'a [u8],
-    /// numbers its funcs `spawn`, `wait32` & `wait64` have in it
-    spawn: u32,
-    wait32: u32,
-    wait64: u32,
-}
-
 struct Adapt<'a> {
     has: Has,
     /// waxos gives none, so a memory it imports becomes its own
     memory: Option<MemoryType>,
-    shim: Shim<'a>,
+    /// parts that go after program's own, & number its `spawn` has in there
+    shim: &'a [u8],
+    spawn: u32,
 }
 
 /// Renumbers what's in the shim
 struct InShim<'a>(&'a Has);
 
 impl Has {
-    fn spawn(&self) -> u32 {
-        self.spawn.unwrap()
-    }
-    /// 1 import became NEW ones, & those are last of all imports
+    /// `thread_new` takes the place of `thread-spawn`, so only calls of that one change
     fn func(&self, f: u32, shim_spawn: u32) -> u32 {
-        if f == self.spawn() {
+        if Some(f) == self.spawn {
             self.shim_func(shim_spawn)
-        } else if f > self.spawn() && f < self.func_imports {
-            f - 1
-        } else if f < self.spawn() {
-            f
         } else {
-            f + NEW - 1
+            f
         }
     }
+    /// shim imports `thread_new` & program's start
     fn shim_func(&self, f: u32) -> u32 {
-        if f < NEW {
-            self.func_imports - 1 + f
-        } else if f == NEW {
-            self.func(self.start.unwrap(), 0)
-        } else {
-            self.func_imports + self.funcs + NEW - 1 + (f - NEW - 1)
+        match f {
+            0 => self.spawn.unwrap(),
+            1 => self.start.unwrap(),
+            _ => self.func_imports + self.funcs + f - 2,
         }
     }
 }
@@ -132,7 +114,7 @@ impl Reencode for InShim<'_> {
 impl Adapt<'_> {
     fn shim(&self) -> impl Iterator<Item = Payload<'_>> {
         Parser::new(0)
-            .parse_all(self.shim.wasm)
+            .parse_all(self.shim)
             .map(|p| p.expect("shim is valid"))
     }
 }
@@ -141,7 +123,7 @@ impl Reencode for Adapt<'_> {
     type Error = std::convert::Infallible;
 
     fn function_index(&mut self, f: u32) -> Res<u32> {
-        Ok(self.has.func(f, self.shim.spawn))
+        Ok(self.has.func(f, self.spawn))
     }
 
     fn parse_type_section(
@@ -167,18 +149,19 @@ impl Reencode for Adapt<'_> {
             let import = import?;
             if let TypeRef::Memory(m) = import.ty {
                 self.memory = Some(self.memory_type(m)?);
-            } else if (import.module, import.name) != ("wasi", "thread-spawn") {
-                self.parse_import(imports, import)?;
-            }
-        }
-        for p in self.shim() {
-            if let Payload::ImportSection(s) = p {
-                for import in s.into_imports() {
-                    let import = import?;
-                    if import.module != "program" {
-                        InShim(&self.has).parse_import(imports, import)?;
+            } else if (import.module, import.name) == ("wasi", "thread-spawn") {
+                for p in self.shim() {
+                    if let Payload::ImportSection(s) = p {
+                        for import in s.into_imports() {
+                            let import = import?;
+                            if import.module != "program" {
+                                InShim(&self.has).parse_import(imports, import)?;
+                            }
+                        }
                     }
                 }
+            } else {
+                self.parse_import(imports, import)?;
             }
         }
         Ok(())
@@ -255,25 +238,6 @@ impl Reencode for Adapt<'_> {
         Ok(())
     }
 
-    fn parse_function_body(&mut self, code: &mut CodeSection, body: FunctionBody<'_>) -> Res<()> {
-        let mut f = self.new_function_with_parsed_locals(&body)?;
-        let mut ops = body.get_operators_reader()?;
-        while !ops.eof() {
-            let (offset, wait) = match ops.read()? {
-                Operator::MemoryAtomicWait32 { memarg } => (memarg.offset, self.shim.wait32),
-                Operator::MemoryAtomicWait64 { memarg } => (memarg.offset, self.shim.wait64),
-                op => {
-                    f.instruction(&self.instruction(op)?);
-                    continue;
-                }
-            };
-            f.instruction(&Instruction::I32Const(offset as u32 as i32));
-            f.instruction(&Instruction::Call(self.has.shim_func(wait)));
-        }
-        code.function(&f);
-        Ok(())
-    }
-
     // debug info would have wrong places
     fn parse_custom_section(
         &mut self,
@@ -331,29 +295,20 @@ fn adapt(wasm: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         return Err("it imports thread-spawn, but has no wasi_thread_start".into());
     }
     let shim = wat::parse_str(include_str!("shim.wat"))?;
-    let mut named = [0; 3];
+    let mut spawn = 0;
     for p in Parser::new(0).parse_all(&shim) {
         if let Payload::ExportSection(s) = p? {
             for export in s {
-                let export = export?;
-                named[["spawn", "wait32", "wait64"]
-                    .iter()
-                    .position(|n| *n == export.name)
-                    .unwrap()] = export.index;
+                spawn = export?.index;
             }
         }
     }
-    let [spawn, wait32, wait64] = named;
     let mut module = Module::new();
     Adapt {
         has,
         memory: None,
-        shim: Shim {
-            wasm: &shim,
-            spawn,
-            wait32,
-            wait64,
-        },
+        shim: &shim,
+        spawn,
     }
     .parse_core_module(&mut module, Parser::new(0), wasm)?;
     Ok(module.finish())
