@@ -1,0 +1,30 @@
+# Removes packages that left the index over a week ago from the release named candles, as a release can only have 1000 files.
+# The week is for seedboxes that are behind, & for files uploaded before the index that lists them is out
+name: cleanup
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 4 * * 1'
+concurrency:
+  group: cleanup
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - run: |
+          curl -fsSL --retry 3 -o index "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/index"
+          awk 'NF == 6 { sub(/.*&dn=/, "", $6); print $6 }' index >keep
+          # else all would be removed
+          [ -s keep ] || { echo "::error::the index has no candles"; exit 1; }
+          gh release view candles --json assets --jq '.assets[] | select(.name | endswith(".tar.gz")) | select((.createdAt | fromdate) < now - 7 * 86400) | .name' >old
+          grep -vxFf keep old >gone || [ $? = 1 ]
+          while read -r file; do
+            echo "removing $file"
+            gh release delete-asset candles "$file" --yes </dev/null
+          done <gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

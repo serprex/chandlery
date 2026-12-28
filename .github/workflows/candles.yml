@@ -1,4 +1,4 @@
-# Builds the candles that changed, each in a job that has its file as an artifact, & puts the index of all on GitHub Pages.
+# Builds the candles that changed, each in a job that has its file as an artifact, puts those files in the release named candles, & the index of all on GitHub Pages.
 # What was built is read from there too, so one that failed is tried again by the next run
 name: candles
 on:
@@ -91,7 +91,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      actions: read
+      contents: write
       pages: write
       id-token: write
     environment:
@@ -120,6 +121,21 @@ jobs:
           cat site/index
         env:
           INDEX_KEY: ${{ secrets.INDEX_KEY }}
+      # before the index is out, so all it lists can be downloaded. Those the release lacks come from the runs that built them
+      - run: |
+          gh release view candles >/dev/null 2>&1 ||
+            gh release create candles --latest=false --target "$GITHUB_SHA" --title candles --notes 'Packages of the index. ./index.sh seed gets them from here'
+          gh release view candles --json assets --jq '.assets[].name' >has
+          sed 's/.*&dn=//' site/built >files
+          while read -r file; do
+            [ ! -f "new/$file" ] || continue
+            ! grep -qxF -e "$file" has || continue
+            gh run download -n "$file" -D new </dev/null
+          done <files
+          [ -z "$(ls new)" ] || gh release upload candles new/*.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
       - uses: actions/upload-pages-artifact@v5
         with:
           name: github-pages-${{ github.run_attempt }}
