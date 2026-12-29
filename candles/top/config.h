@@ -1,0 +1,50 @@
+// What top's configure would make, for waxos
+#include <port/bsd.h>
+#define caddr_t char *
+#define NSIG 32
+#define timercmp(a, b, is) ((a)->tv_sec == (b)->tv_sec ? (a)->tv_usec is (b)->tv_usec : (a)->tv_sec is (b)->tv_sec)
+#define PACKAGE_VERSION "3.8beta1"
+#define MODULE "waxos"
+#define DEFAULT_DELAY 5
+#define DEFAULT_TOPN Infinity
+#define NOMINAL_TOPN 40
+#define ENABLE_COLOR 1
+#define ENABLE_KILL 1
+#define RETSIGTYPE void
+#define TPUTS_PUTC_ARGTYPE int
+#define STDC_HEADERS 1
+#define TIME_WITH_SYS_TIME 1
+#define HAVE_C99_VARIADIC_MACROS 1
+#define HAVE_CURSES_H 1
+#define HAVE_TERM_H 1
+#define HAVE_DECL_TGETENT 1
+#define HAVE_DECL_TGETFLAG 1
+#define HAVE_DECL_TGETNUM 1
+#define HAVE_DECL_TGETSTR 1
+#define HAVE_DECL_TGOTO 1
+#define HAVE_DECL_TPUTS 1
+#define HAVE_GETOPT 1
+#define HAVE_GETTIMEOFDAY 1
+#define HAVE_ID_T 1
+#define HAVE_LIMITS_H 1
+#define HAVE_MATH_H 1
+#define HAVE_MEMCPY 1
+#define HAVE_PID_T 1
+#define HAVE_SETPRIORITY 1
+#define HAVE_SETVBUF 1
+#define HAVE_SIGACTION 1
+#define HAVE_SIGPROCMASK 1
+#define HAVE_SNPRINTF 1
+#define HAVE_STDARG_H 1
+#define HAVE_STRCASECMP 1
+#define HAVE_STRCHR 1
+#define HAVE_STRERROR 1
+#define HAVE_STRINGS_H 1
+#define HAVE_STRING_H 1
+#define HAVE_SYSCONF 1
+#define HAVE_SYS_RESOURCE_H 1
+#define HAVE_SYS_TIME_H 1
+#define HAVE_TIME_T 1
+#define HAVE_UID_T 1
+#define HAVE_UNISTD_H 1
+#define HAVE_VSNPRINTF 1

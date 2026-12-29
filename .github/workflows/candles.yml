@@ -39,7 +39,7 @@ jobs:
         run: |
           ./index.sh changed built >names
           for n in $NAMES; do
-            if [ "$n" = all ]; then ls candles; elif [ -f "candles/$n/candle.sh" ]; then echo "$n"; else echo "::error::no candle $n"; exit 1; fi
+            if [ "$n" = all ]; then ls candles/*/candle.sh | cut -d / -f 2; elif [ -f "candles/$n/candle.sh" ]; then echo "$n"; else echo "::error::no candle $n"; exit 1; fi
           done >>names
           sort -u names | jq -Rnc '[inputs]' | sed 's/^/names=/' | tee -a "$GITHUB_OUTPUT"
         env:

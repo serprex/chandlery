@@ -6,7 +6,7 @@ build() {
 	cp /bin/bsdtar in/sub/wasm
 	: >in/empty
 	same() { cmp in/text $1/text; cmp in/sub/wasm $1/sub/wasm; cmp in/empty $1/empty; }
-	for f in zip 7z tar tar.gz tar.lz4 tar.bz2 tar.xz tar.lzma cpio iso; do
+	for f in zip 7z tar tar.gz tar.lz4 tar.bz2 tar.xz tar.lzma tar.zst cpio iso; do
 		bsdtar -C in -caf ours.$f text sub empty
 		mkdir ours.$f.d
 		bsdtar -C ours.$f.d -xf ours.$f

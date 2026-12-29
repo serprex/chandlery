@@ -148,9 +148,9 @@ if [ $do = sign ]; then
 	exit
 fi
 if [ $do = changed ]; then
-	for d in candles/*/; do
+	for d in candles/*/candle.sh; do
 		n=${d#candles/}
-		n=${n%/}
+		n=${n%/candle.sh}
 		grep -q "^$(recipe "$n") $n " "$built" || echo "$n"
 	done
 	exit

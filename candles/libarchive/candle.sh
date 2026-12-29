@@ -1,8 +1,8 @@
-# libarchive, a library that reads & writes archives. It has no programs, bsdtar has those: name it, zlib, liblz4, libbz2 & liblzma in tools, & build with
-# c17 -l archive -l z -l lz4 -l bz2 -l lzma. What's packed with zstd can't be read yet
+# libarchive, a library that reads & writes archives. It has no programs, bsdtar has those: name it, zlib, liblz4, libbz2, liblzma & libzstd in tools, & build with
+# c17 -l archive -l z -l lz4 -l bz2 -l lzma -l zstd
 version=3.8.12
 source='https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.gz 6f7a14d9988277aa115ef9b6c83a4aaae8e0ff0aa5861ed1e743dbd81f4d7454'
-tools='posix-xsi port zlib liblz4 libbz2 liblzma'
+tools='posix-xsi port zlib liblz4 libbz2 liblzma libzstd'
 build() {
 	mkdir -p "$root/usr/include/libarchive" "$root/usr/lib"
 	cd libarchive-$version

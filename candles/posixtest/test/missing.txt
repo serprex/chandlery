@@ -1,0 +1,36 @@
+# What tests want that isn't in waxos. One that isn't built as it lacks a name here is skipped. Each line is a regex for names
+
+# the base has these, so they should be here
+aio[.]h
+sigqueue
+SIGRTM(IN|AX)
+
+# XSI
+stack_t
+SA_ONSTACK
+SIGSYS
+SIGVTALRM
+TRAP_(BRKPT|TRACE)
+
+# options: message queues, priorities & schedulers, locks that processes share, memory that's locked, typed or advised on, & threads' CPU clocks
+mqueue[.]h
+(sched|SCHED)_.*
+PTHREAD_(PRIO|EXPLICIT)_.*
+pthread_(attr_)?[gs]etsched.*
+pthread_attr_[gs]et(inheritsched|scope)
+pthread_mutex(attr)?_[gs]et(prioceiling|protocol)
+pthread_.*attr_[gs]etpshared
+m(un)?lock(all)?|MCL_.*
+posix_(typed_mem|mem_offset|madvise).*|POSIX_(TYPED|MADV)_.*
+pthread_getcpuclockid
+
+# POSIX.1-2024 doesn't have these
+SIGPOLL|SIGPROF|POLL_.*|si_band
+sig(set|hold|relse|ignore|pause|interrupt|stack)|SIG_HOLD|bsd_signal
+setpgrp
+ucontext[.]h
+ENODATA|ENOSR|ENOSTR|ETIME
+
+# nor ever did
+cpu_set_t
+pthread_getattr_np

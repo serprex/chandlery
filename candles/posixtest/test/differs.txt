@@ -1,0 +1,138 @@
+# Tests that don't pass, by why. One that starts with ~ passes at times
+
+# signal handlers only run when a call that can wait ends. These threads wait for a lock or barrier, or don't wait at all
+interfaces/pthread_atfork/3-3.c
+interfaces/pthread_barrier_init/4-1.c
+interfaces/pthread_cond_broadcast/4-2.c
+interfaces/pthread_cond_signal/4-2.c
+interfaces/pthread_equal/2-1.c
+interfaces/pthread_spin_lock/1-1.c
+interfaces/pthread_spin_lock/3-1.c
+# nor does PTHREAD_CANCEL_ASYNCHRONOUS end a wait for a mutex
+interfaces/pthread_mutex_init/1-2.c
+interfaces/pthread_mutex_init/3-2.c
+
+# there's only root, & nobody can set the clock
+interfaces/kill/2-2.c
+interfaces/kill/3-1.c
+interfaces/sem_unlink/3-1.c
+interfaces/shm_open/26-2.c
+interfaces/shm_unlink/8-1.c
+interfaces/shm_unlink/9-1.c
+interfaces/clock_settime/1-1.c
+interfaces/clock_settime/19-1.c
+interfaces/clock_settime/4-1.c
+interfaces/clock_settime/4-2.c
+interfaces/clock_settime/5-1.c
+interfaces/clock_settime/5-2.c
+interfaces/clock_settime/7-1.c
+interfaces/clock_settime/7-2.c
+interfaces/clock_settime/8-1.c
+interfaces/clock_settime/speculative/4-3.c
+interfaces/clock_settime/speculative/4-4.c
+
+# locks can't be shared by processes, an option
+interfaces/pthread_spin_init/2-1.c
+# timers can't go by CPU time, & that clock can't be set. Both are allowed
+interfaces/timer_create/10-1.c
+interfaces/clock_getcpuclockid/2-1.c
+# memory can't be run. POSIX lets mmap give ENOTSUP
+interfaces/mmap/5-1.c
+
+# the sh of a box is process 1, in process group 1, which killpg doesn't take
+interfaces/killpg/1-1.c
+interfaces/killpg/2-1.c
+interfaces/killpg/4-1.c
+# 1000 programs, more than there's room for
+~interfaces/shm_open/23-1.c
+
+# they call a function by a pointer of another type, as a thread or handler with no parameters. That's undefined in C, & wasm traps
+interfaces/pthread_barrier_wait/3-1.c
+interfaces/pthread_barrier_wait/3-2.c
+interfaces/pthread_cancel/1-1.c
+interfaces/pthread_cancel/1-2.c
+interfaces/pthread_cancel/1-3.c
+interfaces/pthread_cancel/2-1.c
+interfaces/pthread_cancel/2-3.c
+interfaces/pthread_cancel/4-1.c
+interfaces/pthread_cancel/5-1.c
+interfaces/pthread_cleanup_push/1-2.c
+interfaces/pthread_cleanup_push/1-3.c
+interfaces/pthread_create/10-1.c
+interfaces/pthread_create/1-3.c
+interfaces/pthread_create/8-1.c
+interfaces/pthread_join/3-1.c
+interfaces/pthread_kill/1-1.c
+interfaces/pthread_rwlock_rdlock/4-1.c
+interfaces/pthread_rwlock_timedrdlock/6-1.c
+interfaces/pthread_rwlock_timedrdlock/6-2.c
+interfaces/pthread_rwlock_timedwrlock/6-1.c
+interfaces/pthread_rwlock_timedwrlock/6-2.c
+interfaces/pthread_rwlock_wrlock/2-1.c
+interfaces/pthread_setcancelstate/1-1.c
+interfaces/pthread_setcancelstate/1-2.c
+interfaces/pthread_setcancelstate/2-1.c
+interfaces/pthread_setcancelstate/3-1.c
+interfaces/pthread_setcanceltype/1-1.c
+interfaces/pthread_setcanceltype/1-2.c
+interfaces/pthread_setcanceltype/2-1.c
+interfaces/pthread_sigmask/10-1.c
+interfaces/pthread_sigmask/14-1.c
+interfaces/pthread_sigmask/16-1.c
+interfaces/pthread_sigmask/4-1.c
+interfaces/pthread_sigmask/5-1.c
+interfaces/pthread_sigmask/6-1.c
+interfaces/pthread_sigmask/9-1.c
+
+# they do what's undefined: use a thread that has ended, relock or destroy what's locked or waited for, unlock another thread's lock, or use what isn't initialized
+interfaces/pthread_barrier_destroy/2-1.c
+interfaces/pthread_barrier_wait/6-1.c
+interfaces/pthread_cond_destroy/speculative/4-1.c
+interfaces/pthread_detach/4-2.c
+interfaces/pthread_join/6-2.c
+interfaces/pthread_kill/6-1.c
+interfaces/pthread_mutexattr_gettype/speculative/3-1.c
+interfaces/pthread_rwlock_unlock/4-2.c
+interfaces/pthread_rwlock_wrlock/3-1.c
+interfaces/sem_unlink/4-1.c
+
+# they want what POSIX doesn't say
+# that errno is as it was after a call that worked
+interfaces/fork/7-1.c
+interfaces/timer_create/speculative/15-1.c
+# that a child of fork has stdout unlocked, though its parent held that lock
+interfaces/fork/11-1.c
+# that a long name with more than one / is ENAMETOOLONG, not EINVAL
+interfaces/shm_open/39-2.c
+interfaces/shm_unlink/10-2.c
+# that a page is smaller than PTHREAD_STACK_MIN
+interfaces/pthread_attr_setstack/6-1.c
+interfaces/pthread_attr_setstacksize/4-1.c
+# that mmap refuses what goes past the end of a shared memory object. POSIX has it that this can be mapped, & not used
+interfaces/mmap/28-1.c
+# that off_t is no larger than long
+interfaces/mmap/31-1.c
+# more timers than TIMER_MAX
+interfaces/timer_create/speculative/2-1.c
+
+# a signal can come before the thread has set its handler
+~interfaces/pthread_mutex_init/5-3.c
+~interfaces/pthread_mutex_lock/3-1.c
+
+# they aren't C, or lost a declaration when they were changed for wasi-libc
+interfaces/pthread_cond_signal/1-1.c
+interfaces/pthread_cond_signal/2-1.c
+interfaces/pthread_cond_signal/4-1.c
+interfaces/pthread_cond_wait/1-1.c
+interfaces/pthread_cond_wait/2-1.c
+interfaces/pthread_detach/2-1.c
+interfaces/pthread_once/3-1.c
+interfaces/pthread_once/6-1.c
+interfaces/sem_unlink/5-1.c
+interfaces/strftime/1-1.c
+interfaces/strftime/2-1.c
+# no main without an option waxos lacks
+interfaces/sched_setparam/25-3.c
+interfaces/sched_setparam/25-4.c
+# itimerval, which POSIX.1-2024 doesn't have
+interfaces/fork/13-1.c
