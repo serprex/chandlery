@@ -1,0 +1,9 @@
+# 9front's own tests, that candle.sh puts in /test/9front/bin
+O=x
+t=/test/9front/bin
+# they print each command they run, & what cmp says if it's not as expected
+is 'cd '$t'/diff; rc diff.rc | sed -n ''$=''' 11
+is 'cd '$t'/diff; rc merge.rc | sed -n ''$=''' 13
+# these print only what's wrong. date.rc's status is '' even then
+for(f in test date zones) is 'cd '$t'/cmd; rc '$f'.rc'
+for(f in date pow strchr) is 'rfork e; cp /adm/timezone/GMT /env/timezone; '$t'/'$f'; echo ''status ''^$"status' 'status '

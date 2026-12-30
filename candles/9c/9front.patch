@@ -1,0 +1,291 @@
+--- a/sys/include/libc.h
++++ b/sys/include/libc.h
+@@ -431,7 +431,7 @@
+ extern	int	encodefmt(Fmt*);
+ extern	_Noreturn void	exits(char*);
+ extern	double	frexp(double, int*);
+-extern	uintptr	getcallerpc(void*);
++#define	getcallerpc(x)	((uintptr)0)	/* wasm doesn't say */
+ extern	char*	getenv(char*);
+ extern	int	getfields(char*, char**, int, int, char*);
+ extern	int	gettokens(char *, char **, int, char *);
+@@ -450,7 +450,6 @@
+ extern	double	pow10(int);
+ extern	int	putenv(char*, char*);
+ extern	void	qsort(void*, usize, usize, int (*)(void*, void*));
+-extern	int	setjmp(jmp_buf);
+ extern	double	strtod(char*, char**);
+ extern	long	strtol(char*, char**, int);
+ extern	ulong	strtoul(char*, char**, int);
+@@ -465,18 +464,6 @@
+ extern	int	toupper(int);
+ 
+ /*
+- *  profiling
+- */
+-enum {
+-	Profoff,		/* No profiling */
+-	Profuser,		/* Measure user time only (default) */
+-	Profkernel,		/* Measure user + kernel time */
+-	Proftime,		/* Measure total time */
+-	Profsample,		/* Use clock interrupt to sample (default when there is no cycle counter) */
+-}; /* what */
+-extern	void	prof(void (*fn)(void*), void *arg, int entries, int what);
+-
+-/*
+  *  synchronization
+  */
+ typedef
+@@ -540,7 +527,6 @@
+ extern	void	rsleep(Rendez*);	/* unlocks r->l, sleeps, locks r->l again */
+ extern	int	rwakeup(Rendez*);
+ extern	int	rwakeupall(Rendez*);
+-extern	void**	privalloc(void);
+ 
+ extern void	procsetname(char*, ...);
+ #pragma varargck argpos procsetname 1
+@@ -757,6 +743,7 @@
+ extern	int	execl(char*, ...);
+ extern	int	fork(void);
+ extern	int	rfork(int);
++extern	int	procfork(void(*)(void*), void*, int);	/* for rfork(RFPROC|RFMEM), which fails. See libc/wasm/procfork.c */
+ extern	int	fauth(int, char*);
+ extern	int	fstat(int, uchar*, int);
+ extern	int	fwstat(int, uchar*, int);
+@@ -834,5 +821,3 @@
+ 
+ #define	ARGC()		_argc
+ 
+-/* this is used by sbrk and brk,  it's a really bad idea to redefine it */
+-extern	char	end[];
+--- a/sys/src/libc/port/malloc.c
++++ b/sys/src/libc/port/malloc.c
+@@ -1,7 +1,6 @@
+ #include <u.h>
+ #include <libc.h>
+ #include <pool.h>
+-#include <tos.h>
+ 
+ static void*	sbrkalloc(ulong);
+ static int		sbrkmerge(void*, void*);
+@@ -13,7 +12,6 @@
+ typedef struct Private Private;
+ struct Private {
+ 	Lock		lk;
+-	int		pid;
+ 	int		printfd;	/* gets debugging output if set */
+ };
+ 
+@@ -78,9 +76,6 @@
+ 	Private *pv;
+ 	pv = p->private;
+ 	lock(&pv->lk);
+-	if(pv->pid != 0)
+-		abort();
+-	pv->pid = _tos->pid;
+ }
+ 
+ static void
+@@ -88,9 +83,6 @@
+ {
+ 	Private *pv;
+ 	pv = p->private;
+-	if(pv->pid != _tos->pid)
+-		abort();
+-	pv->pid = 0;
+ 	unlock(&pv->lk);
+ }
+ 
+--- a/sys/src/lib9p/rfork.c
++++ b/sys/src/lib9p/rfork.c
+@@ -7,13 +7,6 @@
+ void
+ srvforker(void (*fn)(void*), void *arg, int flag)
+ {
+-	switch(rfork(RFPROC|RFMEM|RFNOWAIT|flag)){
+-	case -1:
++	if(procfork(fn, arg, RFNOWAIT|flag) < 0)
+ 		sysfatal("rfork: %r");
+-	default:
+-		return;
+-	case 0:
+-		fn(arg);
+-		_exits(0);
+-	}
+ }
+--- a/sys/src/libthread/create.c
++++ b/sys/src/libthread/create.c
+@@ -22,18 +22,14 @@
+  * Create and initialize a new Thread structure attached to a given proc.
+  */
+ static int
+-newthread(Proc *p, void (*f)(void *arg), void *arg, uint stacksize, char *name, int grp)
++newthread(Proc *p, void (*f)(void *arg), void *arg, uint, char *name, int grp)
+ {
+ 	int id;
+ 	Thread *t;
+ 
+-	if(stacksize < 32)
+-		sysfatal("bad stacksize %d", stacksize);
+ 	t = _threadmalloc(sizeof(Thread), 1);
+-	t->stksize = stacksize;
+-	t->stk = _threadmalloc(stacksize, 0);
+-	memset(t->stk, 0xFE, stacksize);
+-	_threadinitstack(t, f, arg);
++	t->f = f;
++	t->arg = arg;
+ 	t->grp = grp;
+ 	if(name)
+ 		t->cmdname = strdup(name);
+@@ -53,6 +49,8 @@
+ 	t->state = Ready;
+ 	_threadready(t);
+ 	unlock(&p->lock);
++	if(p == _threadgetproc())
++		_threadstart(t);
+ 	return id;
+ }
+ 
+--- a/sys/src/libthread/exec.c
++++ b/sys/src/libthread/exec.c
+@@ -75,6 +75,15 @@
+ void
+ procexecl(Channel *pidc, char *f, ...)
+ {
+-	procexec(pidc, f, &f+1);
++	char *args[64];
++	va_list a;
++	int n;
++
++	va_start(a, f);
++	for(n = 0; n < nelem(args)-1 && (args[n] = va_arg(a, char*)) != nil; n++)
++		;
++	va_end(a);
++	args[n] = nil;
++	procexec(pidc, f, args);
+ }
+ 
+--- a/sys/src/libthread/exit.c
++++ b/sys/src/libthread/exit.c
+@@ -25,6 +25,7 @@
+ threadexitsall(char *exitstr)
+ {
+ 	Proc *p;
++	Thread *t;
+ 	int pid[64];
+ 	int i, npid, mypid;
+ 
+@@ -46,10 +47,21 @@
+ 		lock(&_threadpq.lock);
+ 		npid = 0;
+ 		for(p = _threadpq.head; p && npid < nelem(pid); p=p->next){
+-			if(p->threadint == 0 && p->pid != mypid && p->pid != -1){
+-				pid[npid++] = p->pid;
+-				p->threadint = 1;
++			if(p->first != 0){	/* its thread may be gone already */
++				if(p->first != mypid)
++					pid[npid++] = p->first;
++				p->first = 0;
+ 			}
++			/* somebody who was told may have it */
++			for(i=0; i<100 && !canlock(&p->lock); i++)
++				sleep(1);
++			for(t=p->threads.head; t && npid < nelem(pid); t=t->nextt)
++				if(t->told == 0 && t->pid != mypid && t->pid != 0){
++					pid[npid++] = t->pid;
++					t->told = 1;
++				}
++			if(i < 100)
++				unlock(&p->lock);
+ 		}
+ 		unlock(&_threadpq.lock);
+ 		if(npid == 0)
+--- a/sys/src/libthread/kill.c
++++ b/sys/src/libthread/kill.c
+@@ -95,12 +95,12 @@
+ }
+ 
+ static void
+-tinterrupt(Proc *p, Thread *t)
++tinterrupt(Proc*, Thread *t)
+ {
+ 	switch(t->state){
+ 	case Running:
+-		if(writeprocctl(p->pid, "interrupt") < 0)
+-			postnote(PNPROC, p->pid, "threadint");
++		if(writeprocctl(t->pid, "interrupt") < 0)
++			postnote(PNPROC, t->pid, "threadint");
+ 		break;
+ 	case Rendezvous:
+ 		_threadflagrendez(t);
+--- a/sys/src/libthread/threadimpl.h
++++ b/sys/src/libthread/threadimpl.h
+@@ -65,14 +65,16 @@
+ struct Thread
+ {
+ 	Lock		lock;		/* protects thread data structure */
+-	jmp_buf		sched;		/* for context switches */
++	int		turn;		/* its address is what it waits for */
++	int		pid;		/* of its process, or 0 */
++	int		told;		/* to end, by threadexitsall */
++	void		(*f)(void*);
++	void		*arg;
+ 	int		id;		/* thread id */
+ 	int 		grp;		/* thread group */
+ 	int		moribund;	/* thread needs to die */
+ 	State		state;		/* run state */
+ 	State		nextstate;	/* next run state */
+-	uchar		*stk;		/* top of stack (lowest address of stack) */
+-	uint		stksize;	/* stack size */
+ 	Thread		*next;		/* next on ready queue */
+ 
+ 	Proc		*proc;		/* proc of this thread */
+@@ -103,8 +105,8 @@
+ struct Proc
+ {
+ 	Lock		lock;
+-	jmp_buf		sched;			/* for context switches */
+-	int		pid;			/* process id */
++	int		pid;			/* of its first thread */
++	int		first;			/* the same, if it's the program's first proc */
+ 	int		splhi;			/* delay notes */
+ 	Thread		*thread;		/* running thread */
+ 
+@@ -123,7 +125,6 @@
+ 	Proc		*next;			/* linked list of Procs */
+ 
+ 	void*		udata;			/* User per-proc data pointer */
+-	char		threadint;		/* tag for threadexitsall() */
+ };
+ 
+ struct Pqueue		/* Proc queue */
+@@ -155,24 +156,23 @@
+ void	_sched(void);
+ int	_schedexec(Execargs*);
+ void	_schedexecwait(void);
+-void	_schedexit(Proc*);
+ int	_schedfork(Proc*);
+-void	_schedinit(void);
++void	_schedinit(Proc*);
+ void	_threadassert(char*);
+ void	_threadbreakrendez(void);
+ void	_threadprint(char*, ...);
+ void	_threadexitsall(char*);
+ void	_threadflagrendez(Thread*);
+-void	_threadinitstack(Thread*, void(*)(void*), void*);
++void	_threadstart(Thread*);
++void	_procgone(int);
+ void*	_threadmalloc(long, int);
+ void	_threadnote(void*, char*);
+ void	_threadready(Thread*);
+ void*	_threadrendezvous(void*, void*);
+ void	_threadsysfatal(char*, va_list);
+ 
+-Proc	**_threadprocp;
+-#define	_threadgetproc()	(*_threadprocp)
+-#define	_threadsetproc(p)	(*_threadprocp = (p))
++extern _Thread_local Proc	*_threadproc;
++#define	_threadgetproc()	(_threadproc)
+ 
+ extern int			_threaddebuglevel;
+ extern char*		_threadexitsallstatus;

@@ -1,0 +1,8 @@
+# a file server, by 9P
+is 'rfork n; ramfs -m /mnt; echo hi >/mnt/a; mkdir /mnt/d; cp /lib/namespace /mnt/d/n; cat /mnt/a; cmp /mnt/d/n /lib/namespace; ls -p /mnt; ls -l /mnt/a | sed ''s/ .*//''; rm -r /mnt/d; ls /mnt' \
+	hi a d '--rw-rw-rw-' /mnt/a
+is 'rfork n; ramfs -p -m /mnt; ls /mnt; echo x >>/mnt/b; mv /mnt/b /mnt/c; cat /mnt/c; unmount /mnt; ls /mnt' x
+is '@{rfork n; ramfs; echo a >/tmp/only; ls /tmp}; ls /tmp/only' /tmp/only 'ls: /tmp/only: ''/tmp/only'' file does not exist'
+# exportfs has some of the names here be a file server. It's in the namespace that mounts it, so it only ends when that's undone
+is 'rfork n; ramfs -m /mnt; mkdir /mnt/d; echo hi >/mnt/d/a; srvfs x /mnt/d; mkdir /mnt/o; mount -c /srv/x /mnt/o; cat /mnt/o/a; echo new >/mnt/o/b; cat /mnt/d/b; rm /mnt/o/a; ls /mnt/d; cat /mnt/o/no; unmount /mnt/o; rm /srv/x' \
+	hi new /mnt/d/b 'cat: can''t open /mnt/o/no: ''/mnt/o/no'' ''./no'' file not found'

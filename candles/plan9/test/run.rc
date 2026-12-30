@@ -1,0 +1,48 @@
+#!/bin/rc
+# Runs the tests here, or those that are named: run.rc [FILE.rc ..]
+rfork en
+tmpdir=/tmp/test.$pid
+bad=()
+nl='
+'
+blanks=$ifs
+# is CMD TEXT ..: that cmd says the lines of text, errors too
+fn is {
+	cmd=$1
+	shift
+	want=''
+	for(l) want=$"want^$l^$nl
+	ifs=''
+	got=`{rfork e; ifs=$blanks; rc -c $cmd >[2=1]}
+	ifs=$blanks
+	if(! ~ $"got $want){
+		bad=($bad $file)
+		echo $file^: $cmd
+		echo -n 'gave: '^$"got
+		echo -n 'not:  '^$want
+	}
+}
+# ends CMD STATUS: that it ends with a status like that, a pattern
+fn ends {
+	rc -c $1 >/dev/null >[2=1]
+	s=$status
+	if(~ $#s 0) s=''
+	if(! eval '~ $"s '^$2){
+		bad=($bad $file)
+		echo $file^: $1 ended with $"s
+	}
+}
+if(~ $#* 0) *=`{cd /test; ls *.rc | sed '/^run.rc$/d'}
+for(f){
+	file=$f # as a file read by . has no locals
+	mkdir $tmpdir
+	cd $tmpdir
+	. /test/$file
+	cd /
+	rm -r $tmpdir
+}
+if(! ~ $#bad 0){
+	echo failed: `{echo $bad | tr ' ' '\012' | sort -u}
+	exit bad
+}
+echo ok

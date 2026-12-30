@@ -1,0 +1,8 @@
+# Starts a process in the same memory, where a func's address is its place in the table
+object
+import table funcs:funcref "env" "__indirect_function_table" 0
+import func thread_new:i32 "plan9" "thread_new" f:funcref x:i32 sp:i32 low:i32 tls:i32 res:i32 flags:i32
+func new:i32 f:i32 x:i32 sp:i32 low:i32 tls:i32 res:i32 flags:i32
+	f table.get funcs x sp low tls res flags thread_new
+end
+export new "_threadnew"

@@ -1,0 +1,7 @@
+#!/bin/rc
+# the first window: how to use rio, & then a shell
+echo -n 'Right button, on the background: New (then drag a window with the right button), Resize, Move, Delete, & Hide.
+Middle button, in a window: cut, paste, snarf (copy), & look. With two buttons, shift & the right one is the middle one.
+Try: acme, sam FILE, colors, catclock, & winwatch
+'
+exec rc -i

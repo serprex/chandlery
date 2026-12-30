@@ -1,0 +1,528 @@
+--- a/c17.h
++++ b/c17.h
+@@ -1,4 +1,5 @@
+-// c17: a C17 compiler & linker for waxos. Each source file goes through
++// 9c: a compiler & linker for Plan 9's C. It's c17, of layers/posix-c-dev, with 9c.patch.
++// Each source file goes through
+ //   c.l      tokens
+ //   pp.c     the preprocessor
+ //   c.y      a tree for each function, with constants folded
+@@ -6,8 +7,20 @@
+ //   gen.c    wasm code for each tree, with the names it uses left to fill in
+ //   link.c   writes objects
+ //   link.wa  joins them into a program. ../ld/link.wa has the code
+-// Types: char is signed, int & long & pointers have 32 bits, long double is double.
+-// Left out, as C17 allows: complex numbers & <threads.h>
++// Types: char is signed, int & long & pointers have 32 bits, long double is double. L"" is made of Runes, so of unsigned int.
++// What Plan 9's C has & C17 doesn't:
++//   struct { Lock; Point; }   what's in a struct member with no name is as if in the outer one, also when it has a tag or is a typedef.
++//                             An outer member hides an inner one with its name. p->Point is the one with that typedef
++//   f(p)                      p, or a struct, becomes its member with no name if f takes that. The same for = & return
++//   void f(int, char*) { }    a parameter that isn't used needs no name
++//   enum { A = 0x80000000 }   is an unsigned int, & the next is too. One can be a vlong
++//   { ['x'] 1, .y 2 }         the = can be left out
++//   0xE+1                     is a sum
++//   static n; f(void) { }     are ints, as they have no type
++//   #define A(x) f("x")       a macro's args go in its strings too
++//   #define B(op) a op= 1     B(+) is a += 1
++//   const, volatile, restrict are read, & mean nothing
++//   #pragma lib "libbio.a"    links that library
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -204,6 +217,9 @@
+ Name *name(const char *s);
+ void ppinit(void);
+ void cmdmacro(char *def);
++extern char *libs[];
++extern int nlibs;
++void addlib(char *s);
+ Tok *preprocess(char *path);
+ void printtoks(Tok *t, FILE *f);
+ void lexed(Tok *t);
+--- a/c.l
++++ b/c.l
+@@ -38,7 +38,11 @@
+ [LuU]?'([^'\\\n]|\\.)*'	put(T_CHAR, 0, 0);
+ (u8|[LuU])?\"([^"\\\n]|\\.)*	|
+ [LuU]?'([^'\\\n]|\\.)*	P(0, 0); /* fine in text that's skipped, so it's an error only when used */
+-\.?[0-9]([eEpP][+-]|[0-9.]|{ID})*	put(T_PPNUM, 0, 0);
++\.?[0-9]([eEpP][+-]|[0-9.]|{ID})*	{
++	size_t n = strcspn(yytext, "+-");
++	if (yytext[0] == '0' && (yytext[1] | 32) == 'x' && n < (size_t)yyleng) yyless(n);
++	put(T_PPNUM, 0, 0);
++}
+ {ID}([0-9]|{ID})*	put(T_ID, 0, 0);
+ "%:%:"	D("##");
+ "<:"	D("[");
+--- a/c.y
++++ b/c.y
+@@ -386,9 +386,28 @@
+ }
+ 
+ // n converted to ty as assignment does
++// The member of n with no name whose type is to, or NULL
++static Node *inner(Node *n, Type *to) {
++	for (Mem *m = n->ty->body->mem; m; m = m->next) {
++		if (m->name || !isagg(m->ty)) continue;
++		Node *x = node(N_MEMBER, qual(m->ty, m->ty->q | n->ty->q), n->tok);
++		x->a = n;
++		x->mem = m;
++		if (m->ty->body == to->body || (x = inner(x, to))) return x;
++	}
++	return NULL;
++}
+ static Node *convert(Node *n, Type *ty, Tok *at) {
+ 	n = rval(n);
+ 	Type *f = n->ty;
++	if (isagg(ty) && isagg(f) && ty->body != f->body) {
++		Node *x = inner(n, ty);
++		if (x) return x;
++	}
++	if (isptr(ty) && isptr(f) && isagg(ty->base) && isagg(f->base) && ty->base->body != f->base->body) {
++		Node *x = inner(deref(n, at), ty->base);
++		if (x) { n = addrof(x, ptrto(x->ty)); f = n->ty; }
++	}
+ 	if (isagg(ty) || isagg(f)) {
+ 		if (!isagg(ty) || !isagg(f) || ty->body != f->body) die(at, "can't convert between these types");
+ 		return n;
+@@ -617,11 +636,16 @@
+ 	return v;
+ }
+ 
++// Whether m is what n means: it has that name, or it has none & n is a typedef of its type
++static bool named(Mem *m, Name *n) {
++	if (m->name) return m->name == n;
++	return isagg(m->ty) && n->var && n->var->kind == V_TYPEDEF && isagg(n->var->ty) && n->var->ty->body == m->ty->body;
++}
+ static Mem *findmem(Type *t, Name *n) {
+-	for (Mem *m = t->body->mem; m; m = m->next) {
+-		if (m->name == n) return m;
++	for (Mem *m = t->body->mem; m; m = m->next)
++		if (named(m, n)) return m;
++	for (Mem *m = t->body->mem; m; m = m->next)
+ 		if (!m->name && isagg(m->ty) && findmem(m->ty, n)) return m;
+-	}
+ 	return NULL;
+ }
+ 
+@@ -634,7 +658,7 @@
+ 		if (!m) die(name, "there's no member %s", name->s);
+ 		n = wrap(N_MEMBER, qual(m->ty, m->ty->q | n->ty->q), n, t);
+ 		n->mem = m;
+-		if (m->name) return n;
++		if (named(m, name->name)) return n;
+ 	}
+ }
+ 
+@@ -750,7 +774,7 @@
+ 	if (!strcmp(s, "alloca")) return wrap(N_ALLOCA, ptrto(&tvoid), convert(a->a, &tint, t), t);
+ 	n = wrap(N_SETJMP, &tint, convert(a->a, ptrto(&tint), t), t);
+ 	n->var = name("__sjid")->var;
+-	if (!n->var || !curfn) die(t, "setjmp needs <setjmp.h>");
++	if (!n->var || !curfn) die(t, "setjmp needs <u.h>");
+ 	sawsj = true;
+ 	return n;
+ }
+@@ -781,7 +805,7 @@
+ 		return n;
+ 	}
+ 	if (!v) die(t, t->next->s[0] == '(' ? "%s isn't declared. A header may be missing" : "%s isn't declared", t->s);
+-	if (v->kind == V_ENUM) return num(v->v, &tint, t);
++	if (v->kind == V_ENUM) return num(v->v, v->ty, t);
+ 	if (v->ty->kind == TY_VLA) return v->body;
+ 	return varnode(v, t);
+ }
+@@ -1061,7 +1085,8 @@
+ 	Tok *t = v ? v->tok : tok;
+ 	if (!m->name && !width && !isagg(m->ty)) die(t, "member name expected");
+ 	if (sp->tls) die(t, "a member can't be _Thread_local");
+-	if (m->name && findmem(sp->in, m->name)) die(t, "there are two members %s", m->name->s);
++	for (Mem *o = b->mem; o && m->name; o = o->next)
++		if (o->name == m->name) die(t, "there are two members %s", m->name->s);
+ 	if (b->flex) die(t, "an array with no length must be last");
+ 	if (m->ty->kind == TY_ARRAY && m->ty->len < 0) {
+ 		if (uni || !b->mem) die(t, "this array needs a length");
+@@ -1105,11 +1130,15 @@
+ 	if (!t->name->tag || t->name->tag->kind != TY_INT) die(t, "enum %s isn't defined", t->s);
+ 	return &tint;
+ }
++// Each has the type of its value, as (vlong)60 has. C gives it int if that fits
+ static Var *enumerator(Var *last, Tok *t, Node *n) {
+ 	i64 v = n ? constant(n) : last ? last->v + 1 : 0;
+-	if (v != (int)v) die(t, "%s doesn't fit in an int", t->s);
++	Type *ty = &tllong, *of = n ? n->ty : last ? last->ty : &tint;
++	if (of->kind == tllong.kind) ty = of;
++	else if (v == (int)v) ty = &tint;
++	else if (v == (unsigned)v) ty = &tuint;
+ 	if (t->name->var && t->name->var->depth == depth) die(t, "%s is declared twice", t->s);
+-	Var *e = newvar(t->name, &tint, V_ENUM);
++	Var *e = newvar(t->name, ty, V_ENUM);
+ 	e->v = v;
+ 	bind(e);
+ 	return e;
+@@ -1189,7 +1218,7 @@
+ 	int i = 0;
+ 	for (Mem *p = in->ty->body->mem; p != m; p = p->next) i++;
+ 	// for one in an anonymous struct, the same name is looked up again there
+-	if (m->name) *d = n->next;
++	if (named(m, t->name)) *d = n->next;
+ 	return i;
+ }
+ 
+@@ -1667,10 +1696,9 @@
+ 	}
+ 	Node *pre = NULL;
+ 	for (Var *p = params; p; p = p->pnext) {
+-		if (!p->name) die(t, "a parameter has no name");
+ 		if (!p->ty) p->ty = &tint;
+-		if (!complete(p->ty)) die(t, "%s has a type that isn't complete", p->name->s);
+-		bind(p);
++		if (!complete(p->ty)) die(t, "%s has a type that isn't complete", p->name ? p->name->s : "a parameter");
++		if (p->name) bind(p);
+ 		pre = add(pre, exprstmt(vlasizes(p->ty), t));
+ 	}
+ 	if (ty->base->kind != TY_VOID) size(ty->base);
+@@ -1851,17 +1879,23 @@
+ 	| '{' list '}' { $$ = node(N_COMMA, NULL, $1); $$->b = done($2); } ;
+ list: { $$ = NULL; } | vals | vals ',' ;
+ vals: init { $$ = add(NULL, $1); }
+-	| desigs '=' init { $3->c = done($1); $$ = add(NULL, $3); }
++	| desigs is init { $3->c = done($1); $$ = add(NULL, $3); }
+ 	| vals ',' init { $$ = add($1, $3); }
+-	| vals ',' desigs '=' init { $5->c = done($3); $$ = add($1, $5); } ;
++	| vals ',' desigs is init { $5->c = done($3); $$ = add($1, $5); } ;
++is: | '=' ;
+ desigs: desig { $$ = add(NULL, $1); } | desigs desig { $$ = add($1, $2); } ;
+ desig: '.' name { $$ = node(N_MEMBER, NULL, $2); } | '[' e ']' { $$ = node(N_DEREF, NULL, $1); $$->v = constant($2); } ;
+ 
+ assert: STATIC_ASSERT '(' e ',' STR ')' ';' { if (!constant($3)) die($1, "%s", $5->str); } ;
+ decl: assert { $$ = NULL; } | specs ';' { $$ = NULL; } | decls ';' { $$ = $1->code; } ;
+ decls: dl { $$ = setto($1, NULL); } | dl '=' init { $$ = setto($1, $3); } ;
+-dl: specs declr { $$ = declare($1, $2); } | decls ',' declr { $$ = declare($1, $3); } ;
+-fhead: specs declr olds '{' { $$ = startfunc($1, $2, $3); } ;
++// with no type it's an int
++dl: specs declr { $$ = declare($1, $2); }
++	| pre inner { $$ = declare(addtype($1, tok, &tint), $2); }
++	| decls ',' declr { $$ = declare($1, $3); } ;
++fhead: specs declr olds '{' { $$ = startfunc($1, $2, $3); }
++	| pre inner olds '{' { $$ = startfunc(addtype($1, tok, &tint), $2, $3); }
++	| inner olds '{' { $$ = startfunc(addtype(NULL, tok, &tint), $1, $2); } ;
+ // the types of old style parameters
+ olds: { $$ = NULL; } | old ';' { $$ = $1->v; } ;
+ old: olds specs declr { $$ = $2; $3->ty = fill($3->ty, base($2)); $$->v = addvar($1, $3); }
+@@ -1910,8 +1944,8 @@
+ 	{ "void", WORD, VOID }, { "_Bool", WORD, BOOL }, { "char", WORD, CHAR }, { "short", WORD, SHORT }, { "int", WORD, INT },
+ 	{ "long", WORD, LONG }, { "float", WORD, FLOAT }, { "double", WORD, DOUBLE }, { "signed", WORD, SIGNED }, { "unsigned", WORD, UNSIGNED },
+ 	{ "struct", SU }, { "union", SU }, { "enum", ENUM }, { "typedef", SPEC }, { "static", SPEC }, { "extern", SPEC }, { "register", SPEC },
+-	{ "auto", SPEC }, { "inline", SPEC }, { "_Noreturn", SPEC }, { "_Thread_local", SPEC }, { "const", SPEC, Q_CONST },
+-	{ "volatile", SPEC, Q_VOLATILE }, { "restrict", SPEC, Q_RESTRICT }, { "_Atomic", SPEC, Q_ATOMIC }, { "_Alignas", ALIGNAS }, { "_Import", IMPORT },
++	{ "auto", SPEC }, { "inline", SPEC }, { "_Noreturn", SPEC }, { "_Thread_local", SPEC }, { "const", SPEC },
++	{ "volatile", SPEC }, { "restrict", SPEC }, { "_Atomic", SPEC, Q_ATOMIC }, { "_Alignas", ALIGNAS }, { "_Import", IMPORT },
+ 	{ "__builtin_atomic_add", BUILTIN }, { "__builtin_atomic_sub", BUILTIN }, { "__builtin_atomic_or", BUILTIN }, { "__builtin_atomic_xor", BUILTIN },
+ 	{ "__builtin_atomic_and", BUILTIN }, { "__builtin_atomic_swap", BUILTIN }, { "__builtin_atomic_cas", BUILTIN }, { "__builtin_atomic_lockfree", BUILTIN },
+ 	{ "_Static_assert", STATIC_ASSERT }
+@@ -1968,6 +2002,8 @@
+ 		if (v->defined) continue;
+ 		if (v->ty->kind == TY_ARRAY && v->ty->len < 0) v->ty = arrayof(v->ty->base, 1);
+ 		tok = v->body->tok;
++		// Plan 9's headers define things, so more than one file can. They're the same one, with the value one of them gives
++		v->weak = !v->stat;
+ 		define(v, NULL, tok);
+ 	}
+ 	// the next file starts clean
+--- a/link.c
++++ b/link.c
+@@ -270,6 +270,12 @@
+ 		}
+ 	section(&o, 0, &b);
+ 
++	if (nlibs) {
++		puts1(&b, "libs");
++		for (int i = 0; i < nlibs; i++) puts1(&b, libs[i]);
++		section(&o, 0, &b);
++	}
++
+ 	// the names of imports & static functions
+ 	t.n = 0;
+ 	int nname = 0;
+--- a/link.wa
++++ b/link.wa
+@@ -3,7 +3,7 @@
+ include "../ld/link.wa"
+ import func mk:i32 "env" "mk" n:i32
+ import func fail "env" "fail" f:i32 args:i32
+-data t_thread "\x05waxos\x0athread_new"
++data t_thread "\x05plan9\x0athread_new"
+ data f_text "%s\0"
+ reserve ARGS 8
+ # c.awk only writes funcs that C calls, so this uses one that is
+--- a/main.c
++++ b/main.c
+@@ -1,8 +1,8 @@
+-// c17 [-c] [-D name[=value]].. [-E] [-g] [-I dir].. [-L dir].. [-o file] [-O level] [-s] [-U name].. file.. [-l lib]..
++// 9c [-cEsw] [-D name[=value]].. [-I dir].. [-L dir].. [-o file] [-U name].. file.. [-l lib]..
+ // Compiles .c files & links them with .o & .a files to a program, a.out without -o.
+-// -c stops at .o files, & -E writes the preprocessed source. -g & -O change nothing. -B, -G & -R are for shared
+-// libraries, which waxos doesn't have.
+-// Headers are in /usr/include & libraries in /usr/lib, both under $C17ROOT if it's set
++// -c stops at .o files, & -E writes the preprocessed source. -s leaves out the names, & -w gives warnings.
++// Libraries come from #pragma lib, so -l is rarely needed.
++// Headers are in wasm/include & sys/include, & libraries in wasm/lib, all in /usr/lib/9c, or $P9ROOT if it's set
+ #include "c17.h"
+ #include <stdarg.h>
+ #include <sys/stat.h>
+@@ -70,7 +70,7 @@
+ static void say(Tok *t, const char *kind, const char *f, va_list ap) {
+ 	fflush(stdout);
+ 	if (t && t->file) fprintf(stderr, "%s:%d: %s", t->file, t->line, kind);
+-	else fprintf(stderr, "c17: ");
++	else fprintf(stderr, "9c: ");
+ 	vfprintf(stderr, f, ap);
+ 	putc('\n', stderr);
+ }
+@@ -86,8 +86,10 @@
+ 	say(NULL, "", f, ap);
+ 	exit(1);
+ }
++static bool warns;
+ void warn(Tok *t, const char *f, ...) {
+ 	va_list ap;
++	if (!warns) return;
+ 	va_start(ap, f);
+ 	say(t, "warning: ", f, ap);
+ 	va_end(ap);
+@@ -120,16 +122,56 @@
+ }
+ 
+ static _Noreturn void usage(void) {
+-	fprintf(stderr, "usage: c17 [-cEgs] [-D name[=value]] [-I dir] [-L dir] [-o file] [-O level] [-U name] file.. [-l lib]\n");
++	fprintf(stderr, "usage: 9c [-cEsw] [-D name[=value]] [-I dir] [-L dir] [-o file] [-U name] file.. [-l lib]\n");
+ 	exit(2);
+ }
+ 
++// The libraries that #pragma lib names, as "libbio.a"
++char *libs[64];
++int nlibs;
++void addlib(char *s) {
++	for (int i = 0; i < nlibs; i++)
++		if (!strcmp(libs[i], s)) return;
++	if (nlibs == sizeof libs / sizeof *libs) fail("too many libraries");
++	libs[nlibs++] = s;
++}
++static unsigned leb(unsigned char **p) {
++	unsigned v = 0;
++	for (int i = 0; ; i += 7) {
++		v |= (**p & 127) << i;
++		if (!(*(*p)++ & 128)) return v;
++	}
++}
++// Adds those that the object at p has in its section "libs", see link.c
++static void objlibs(unsigned char *p, int n) {
++	unsigned char *e = p + n;
++	if (n < 8 || memcmp(p, "\0asm", 4)) return;
++	for (p += 8; p < e; ) {
++		int id = *p++;
++		unsigned len = leb(&p);
++		unsigned char *q = p, *end = p += len;
++		if (id || len < 5 || memcmp(q, "\4libs", 5)) continue;
++		for (q += 5; q < end; q += len) {
++			len = leb(&q);
++			addlib(fmt("%.*s", (int)len, (char *)q));
++		}
++	}
++}
++static void linkfile(char *path, char *d, int len) {
++	if (len > 8 && !memcmp(d, "!<arch>\n", 8)) {
++		for (int i = 8, n; i + 60 <= len; i += 60 + n + (n & 1)) {
++			n = atoi(d + i + 48);
++			objlibs((unsigned char *)d + i + 60, n < len - i - 60 ? n : len - i - 60);
++		}
++	} else objlibs((unsigned char *)d, len);
++	linkadd(path, d, len);
++}
+ static void lib(char *l, char **dirs, int n) {
+ 	for (int i = 0; i < n; i++) {
+-		char *path = fmt("%s/lib%s.a", dirs[i], l);
++		char *path = l[0] == '/' ? l : fmt("%s/%s", dirs[i], l);
+ 		int len;
+ 		char *d = readall(path, &len);
+-		if (d) { linkadd(path, d, len); return; }
++		if (d) { linkfile(path, d, len); return; }
+ 	}
+ 	fail("there's no library %s", l);
+ }
+@@ -140,7 +182,7 @@
+ 	bool c = false, pp = false, strip = false, opts = true;
+ 	char **libdirs = mk((argc + 1) * sizeof *libdirs);
+ 	int nlib = 0;
+-	incdirs = mk((argc + 1) * sizeof *incdirs);
++	incdirs = mk((argc + 2) * sizeof *incdirs);
+ 	// options may come between files, as the order of -l matters
+ 	for (int i = 1; i < argc; i++) {
+ 		char *s = argv[i];
+@@ -163,15 +205,17 @@
+ 			if (*s == 'c') c = true;
+ 			else if (*s == 'E') pp = true;
+ 			else if (*s == 's') strip = true;
++			else if (*s == 'w') warns = true;
+ 			else if (*s == 'G') fail("-G: waxos has no shared libraries");
+ 			else if (*s != 'g') usage();
+ 		}
+ 	}
+ 	if (!nin) usage();
+-	char *root = getenv("C17ROOT");
+-	if (!root) root = "";
+-	incdirs[nincdirs++] = fmt("%s/usr/include", root);
+-	libdirs[nlib++] = fmt("%s/usr/lib", root);
++	char *root = getenv("P9ROOT");
++	if (!root) root = "/usr/lib/9c";
++	incdirs[nincdirs++] = fmt("%s/wasm/include", root);
++	incdirs[nincdirs++] = fmt("%s/sys/include", root);
++	libdirs[nlib++] = fmt("%s/wasm/lib", root);
+ 	if (c && outname) {
+ 		int k = 0;
+ 		for (int i = 0; i < n; i++) k += a[i].kind == 'f';
+@@ -185,17 +229,18 @@
+ 	}
+ 	for (int i = 0; i < n; i++) {
+ 		char *s = a[i].s;
+-		if (a[i].kind == 'l') { if (!c && !pp) lib(s, libdirs, nlib); continue; }
++		if (a[i].kind == 'l') { if (!c && !pp) lib(fmt("lib%s.a", s), libdirs, nlib); continue; }
+ 		if (a[i].kind != 'f') continue;
+ 		if (!ends(s, ".c")) {
+ 			if (c || pp) continue;
+ 			int len;
+ 			char *d = readall(s, &len);
+ 			if (!d) fail("%s: can't read it", s);
+-			linkadd(s, d, len);
++			linkfile(s, d, len);
+ 			continue;
+ 		}
+ 		ppinit();
++		if (c) nlibs = 0;
+ 		for (int j = 0; j < n; j++)
+ 			if (a[j].kind == 'D') cmdmacro(a[j].s);
+ 		for (int j = 0; j < n; j++)
+@@ -222,7 +267,10 @@
+ 		} else linkadd(s, b.p, b.n);
+ 	}
+ 	if (c || pp) return 0;
+-	lib("c", libdirs, nlib);
++	// one can need another before it, & they can name more
++	for (int k = 0; k < 2; k++)
++		for (int i = 0; i < nlibs; i++) lib(libs[i], libdirs, nlib);
++	lib("libc.a", libdirs, nlib);
+ 	const char *o = outname ? outname : "a.out";
+ 	int len;
+ 	void *prog = linkall(strip, &len);
+--- a/pp.c
++++ b/pp.c
+@@ -200,9 +200,38 @@
+ 	return -1;
+ }
+ 
++// A string or char of m's body, with args put in where it has their names
++static Tok *instring(Macro *m, Tok **args, Tok *t) {
++	Buf b = {0};
++	bool found = false;
++	char *s = t->s;
++	while (*s != '"' && *s != '\'') put1(&b, *s++);
++	while (*s) {
++		int n = 1, i = -1;
++		if (*s == '\\' && s[1]) n = 2;
++		else if (isalpha((unsigned char)*s) || *s == '_') {
++			while (isalnum((unsigned char)s[n]) || s[n] == '_') n++;
++			for (i = m->np - 1; i >= 0 && (m->par[i]->len != n || memcmp(m->par[i]->s, s, n)); i--);
++		}
++		if (i >= 0) {
++			char *a = stringize(args[i]);
++			putn(&b, a + 1, strlen(a) - 2);
++			found = true;
++		} else putn(&b, s, n);
++		s += n;
++	}
++	t = copy(t);
++	if (found) {
++		put1(&b, 0);
++		t->s = (char *)b.p;
++	}
++	return t;
++}
++
+ // m's body with its args put in
+ static Tok *subst(Macro *m, Tok **args, Tok *at) {
+ 	Tok head = {0}, *cur = &head, **done = mk((m->np + 1) * sizeof *done);
++	bool joins = false; // the last one is an argument's, & an operator
+ 	for (Tok *t = m->body; t->kind != T_EOF; t = t->next) {
+ 		int i;
+ 		if (m->fn && is(t, "#")) {
+@@ -242,9 +271,18 @@
+ 				if (first) { cur->space = t->space; cur->bol = false; }
+ 				first = false;
+ 			}
++			joins = !first && cur->kind == T_PUNCT && (!cur->s[1] ? strchr("+-*/%&|^", *cur->s) != NULL : is(cur, "<<") || is(cur, ">>"));
+ 			continue;
+ 		}
+-		cur = cur->next = copy(t);
++		// + given for op in `op=`
++		if (joins && is(t, "=") && !t->space) {
++			*cur = *paste(cur, t);
++			cur->next = NULL;
++			joins = false;
++			continue;
++		}
++		joins = false;
++		cur = cur->next = m->fn && (t->kind == T_STR || t->kind == T_CHAR) ? instring(m, args, t) : copy(t);
+ 	}
+ 	cur->next = eoftok(at);
+ 	for (Tok *p = &head; p->next && p->next->next;)
+@@ -616,7 +654,8 @@
+ 			die(at, "#error %s", text(takeline(&t)));
+ 		} else if (is(t, "pragma")) {
+ 			t = t->next;
+-			takeline(&t);
++			Tok *l = takeline(&t);
++			if (is(l, "lib") && l->next->kind == T_STR) addlib(fmt("%.*s", (int)strlen(l->next->s) - 2, l->next->s + 1));
+ 		} else if (is(t, "line") || t->kind == T_PPNUM) {
+ 			if (is(t, "line")) t = t->next;
+ 			Tok *l = expandall(takeline(&t));
+@@ -651,14 +690,6 @@
+ void ppinit(void) {
+ 	for (int i = 0; i < cnames; i++)
+ 		for (Name *p = names[i]; p; p = p->next) p->macro = NULL;
+-	cmdmacro("__STDC__");
+-	cmdmacro("__STDC_HOSTED__");
+-	cmdmacro("__STDC_VERSION__=201710L");
+-	cmdmacro("__STDC_UTF_16__");
+-	cmdmacro("__STDC_UTF_32__");
+-	cmdmacro("__STDC_ISO_10646__=201706L");
+-	cmdmacro("__STDC_NO_COMPLEX__");
+-	cmdmacro("__waxos__");
+ 	time_t now = time(NULL);
+ 	char b[64];
+ 	strftime(b, sizeof b, "__DATE__=\"%b %e %Y\"", localtime(&now));
+@@ -791,12 +822,12 @@
+ static i64 charval(Tok *t, Type **ty) {
+ 	char *p = t->s, *e = p + strlen(p) - 1;
+ 	if (*p != '\'') {
+-		*ty = *p == 'L' ? &tint : *p == 'u' ? &tushort : &tuint;
++		*ty = *p == 'u' ? &tushort : &tuint;
+ 		p += 2;
+ 		if (p == e) die(t, "empty character");
+ 		unsigned v = wide(t, &p);
+ 		if (p != e) die(t, "more than one character");
+-		return *ty == &tushort ? (unsigned short)v : *ty == &tint ? (int)v : (i64)v;
++		return *ty == &tushort ? (unsigned short)v : v;
+ 	}
+ 	*ty = &tint;
+ 	if (++p == e) die(t, "empty character");
+@@ -824,7 +855,7 @@
+ 		if (c && k && c != k) die(end, "strings of different kinds can't join");
+ 		if (c) k = c;
+ 	}
+-	Type *et = k == 'L' ? &tint : k == 'u' ? &tushort : k == 'U' ? &tuint : &tchar;
++	Type *et = k == 'u' ? &tushort : k == 'L' || k == 'U' ? &tuint : &tchar;
+ 	int es = size(et);
+ 	Buf b = {0};
+ 	for (Tok *p = t; p != end; p = p->next) {

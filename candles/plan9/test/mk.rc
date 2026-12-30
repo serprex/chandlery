@@ -1,0 +1,32 @@
+cat >mkfile <<'EOF'
+O=a.o b.o
+<|cat inc
+
+prog: $O
+	cat $prereq >$target
+
+%.o: %.c
+	{ echo $stem; cat $stem.c } >$target
+
+list:VQ:
+	echo $V $O
+
+n.%:VQ: list
+	echo $target $stem $nproc
+
+bad:V:
+	test -f /
+	echo not here
+EOF
+echo 'V=from rc' >inc
+echo A >a.c; echo B >b.c
+is 'mk' '{ echo a; cat a.c } >a.o' '{ echo b; cat b.c } >b.o' 'cat a.o b.o >prog'
+# files with the same time are out of date
+touch -t 1 a.c b.c
+touch -t 2 a.o b.o
+is 'cat prog; mk' a A b B 'mk: ''prog'' is up to date'
+is 'mk list' 'from rc a.o b.o'
+is 'touch -t 2 b.c; mk -n' '{ echo b; cat b.c } >b.o' 'cat a.o b.o >prog'
+is 'mk ''V=x'' list n.7' 'x a.o b.o' 'n.7 7 0'
+is 'mk nothing' 'mk: don''t know how to make ''nothing'' in directory /tmp/test.'$pid
+ends 'mk bad' '?*'

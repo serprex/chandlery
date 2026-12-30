@@ -1,0 +1,45 @@
+#!/bin/rc
+# Starts rio, uses it with a mouse of its own, & looks at what its windows say
+rfork ne
+bad=()
+fn same {
+	if(! ~ $2 $3){
+		bad=($bad $1)
+		echo $1^: gave $2, not $3
+	}
+}
+# at X Y BUTTONS
+fn at {
+	echo -n A $* 0
+	sleep 0.1
+}
+font=/lib/font/bit/vga/unicode.font
+mkdir -p /mnt/temp /mnt/wsys /mnt/w
+drawfs -s '640 480' || exit drawfs
+rio -s -i 'window -r 10 10 300 200 cat' &
+sleep 2
+mount /srv/rio.$user.* /mnt/w none || exit mount
+w=/mnt/w/wsys
+same name `{cat $w/1/winname} window.1.0
+# a second read would wait till it changes
+wctl=`{dd -if $w/1/wctl -bs 128 -count 1 -quiet 1}
+same place $"wctl '10 10 300 200 current visible'
+
+# New, from the menu, then a drag for its place
+{
+	at 500 300 0; at 500 300 4; at 500 300 0
+	at 320 20 0; at 320 20 4; at 400 100 4; at 600 220 4; at 600 220 0
+} >/dev/mousein
+sleep 1
+same new `{ls -p $w | wc -l} 2
+same newname `{cat $w/2/winname} window.2.0
+
+# what's written there
+echo -n hello >$w/2/cons
+same text `{sed -n 's/.*hello.*/hello/p' $w/2/text} hello
+echo delete >$w/1/wctl
+sleep 0.5
+same deleted `{ls -p $w} 2
+kill drawfs | rc >[2]/dev/null
+if(! ~ $#bad 0) exit bad
+echo ok

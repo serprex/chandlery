@@ -1,0 +1,8 @@
+#!/bin/rc
+# What's there when rio starts, unless there's a $home/bin/rc/riostart
+# it can be read once
+rect=`{cat /dev/draw/new >[2]/dev/null}
+w=$rect(7)
+h=$rect(8)
+window `{echo $w - 160 | bc}^,10,`{echo $w - 10 | bc}^,160 clock
+window -scroll -r 10 10 `{echo $w - 170 | bc} `{echo $h - 10 | bc} riohelp

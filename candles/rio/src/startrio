@@ -1,0 +1,13 @@
+#!/bin/rc
+# puts rio on the computer's screen. Its first window runs $home/bin/rc/riostart, if it's there, & else /rc/bin/riostart
+rfork ne
+argv0=$0
+# a candle has no empty dirs
+mkdir -p /mnt/temp /mnt/wsys /mnt/acme /mnt/plumb
+if(! drawfs $*) exit drawfs
+if(~ $#font 0) font=/lib/font/bit/vga/unicode.font
+start=riostart
+if(test -x $home/bin/rc/riostart) start=$home/bin/rc/riostart
+bind -a /usr/$user/tmp /tmp >[2]/dev/null
+if(! test -e /srv/plumb.$user) plumber
+exec rio -s -i $start

@@ -1,0 +1,10 @@
+cat >x.y <<'EOF'
+%{
+#include <u.h>
+%}
+%token N
+%left '+'
+%%
+e: e '+' e | N ;
+EOF
+is 'yacc -d x.y; grep N y.tab.h; grep -c yyparse y.tab.c' '#define	N	57346' 1

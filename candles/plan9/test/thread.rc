@@ -1,0 +1,3 @@
+# libthread
+is threadtest 'sum 400' '-1 interrupted' 'from procexec' '1 ''''' '''/bin/nosuch'' file does not exist' -1 0
+ends threadtest '*bye'

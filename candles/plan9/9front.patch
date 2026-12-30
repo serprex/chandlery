@@ -1,0 +1,220 @@
+--- a/sys/src/cmd/diff/diff.h
++++ b/sys/src/cmd/diff/diff.h
+@@ -60,7 +60,7 @@
+ #define MAXLINELEN	4096
+ 
+ #define	DIRECTORY(s)		((s)->qid.type&QTDIR)
+-#define	REGULAR_FILE(s)		((s)->type == 'M' && !DIRECTORY(s))
++#define	REGULAR_FILE(s)		(((s)->type == 'M' || (s)->type == '/') && !DIRECTORY(s))
+ 
+ int mkpathname(char *, char *, char *);
+ char *mktmpfile(int, Dir **);
+--- a/sys/src/cmd/mc.c
++++ b/sys/src/cmd/mc.c
+@@ -9,7 +9,6 @@
+  */
+ #include	<u.h>
+ #include	<libc.h>
+-#include	<draw.h>
+ #include	<bio.h>
+ 
+ #define	WIDTH			80
+@@ -29,11 +28,10 @@
+ int nchars=0;
+ int nwords=0;
+ int tabwidth=0;
+-Font *font;
+ Biobuf	bin;
+ Biobuf	bout;
+ 
+-void getwidth(void), readbuf(int), error(char *);
++void readbuf(int), error(char *);
+ void scanwords(void), columnate(void), morechars(void);
+ int wordwidth(Rune*, int);
+ int nexttab(int);
+@@ -42,10 +40,8 @@
+ main(int argc, char *argv[])
+ {
+ 	int i;
+-	int lineset;
+ 	int ifd;
+ 
+-	lineset = 0;
+ 	Binit(&bout, 1, OWRITE);
+ 	while(argc > 1 && argv[1][0] == '-'){
+ 		--argc; argv++;
+@@ -60,18 +56,9 @@
+ 			linewidth = atoi(&argv[0][1]);
+ 			if(linewidth <= 1)
+ 				linewidth = WIDTH;
+-			lineset = 1;
+ 			break;
+ 		}
+ 	}
+-	if(lineset == 0){
+-		getwidth();
+-		if(linewidth <= 1){
+-			linewidth = WIDTH;
+-			font = nil;
+-		}
+-	}
+-
+ 	cbuf = cbufp = malloc(ALLOC_QUANTA*(sizeof *cbuf));
+ 	word = malloc(WORD_ALLOC_QUANTA*(sizeof *word));
+ 	if(word == 0 || cbuf == 0)
+@@ -211,10 +198,8 @@
+ }
+ 
+ int
+-wordwidth(Rune *w, int nw)
++wordwidth(Rune*, int nw)
+ {
+-	if(font)
+-		return runestringnwidth(font, w, nw);
+ 	return nw;
+ }
+ 
+@@ -237,80 +222,3 @@
+ 		error("out of memory");
+ 	cbufp = cbuf+nchars-1;
+ }
+-
+-/*
+- * These routines discover the width of the display.
+- * It takes some work.  If we do the easy calls to the
+- * draw library, the screen flashes due to repainting
+- * when mc exits.
+- */
+-
+-jmp_buf	drawjmp;
+-
+-void
+-terror(Display*, char*)
+-{
+-	longjmp(drawjmp, 1);
+-}
+-
+-void
+-getwidth(void)
+-{
+-	int n, fd;
+-	char buf[128], *f[10], *p;
+-
+-	if(access("/dev/acme", OREAD) >= 0){
+-		if((fd = open("/dev/acme/ctl", OREAD)) < 0)
+-			return;
+-		n = read(fd, buf, sizeof buf-1);
+-		close(fd);
+-		if(n <= 0)
+-			return;
+-		buf[n] = 0;
+-		n = tokenize(buf, f, nelem(f));
+-		if(n < 7)
+-			return;
+-		if((font = openfont(nil, f[6])) == nil)
+-			return;
+-		if(n >= 8)
+-			tabwidth = atoi(f[7]);
+-		else
+-			tabwidth = 4*stringwidth(font, "0");
+-		mintab = stringwidth(font, "0");
+-		linewidth = atoi(f[5]);
+-		tabflag = 1;
+-		return;
+-	}
+-
+-	if((p = getenv("font")) == nil)
+-		return;
+-	if((font = openfont(nil, p)) == nil)
+-		return;
+-	if((fd = open("/dev/window", OREAD)) < 0){
+-		font = nil;
+-		return;
+-	}
+-	n = read(fd, buf, 5*12);
+-	close(fd);
+-	if(n < 5*12){
+-		font = nil;
+-		return;
+-	}
+-	buf[n] = 0;
+-	
+-	/* window stucture:
+-		4 bit left edge
+-		1 bit gap
+-		12 bit scrollbar
+-		4 bit gap
+-		text
+-		4 bit right edge
+-	*/
+-	linewidth = atoi(buf+3*12) - atoi(buf+1*12) - (4+1+12+4+4);
+-	mintab = stringwidth(font, "0");
+-	if((p = getenv("tabstop")) != nil)
+-		tabwidth = atoi(p)*stringwidth(font, "0");
+-	if(tabwidth == 0)
+-		tabwidth = 4*stringwidth(font, "0");
+-	tabflag = 1;
+-}
+--- a/sys/src/cmd/mount.c
++++ b/sys/src/cmd/mount.c
+@@ -16,15 +16,12 @@
+ amount0(int fd, char *mntpt, int flags, char *aname, char *keyspec)
+ {
+ 	int rv, afd;
+-	AuthInfo *ai;
+ 
+ 	afd = fauth(fd, aname);
+ 	if(afd >= 0){
+-		ai = auth_proxy(afd, amount_getkey, "proto=p9any role=client %s", keyspec);
+-		if(ai != nil)
+-			auth_freeAI(ai);
+-		else
+-			fprint(2, "%s: auth_proxy: %r\n", argv0);
++		/* auth_proxy(afd, amount_getkey, "proto=p9any role=client %s", keyspec) */
++		USED(keyspec);
++		fprint(2, "%s: the server wants a login, & there's no factotum yet\n", argv0);
+ 	}
+ 	rv = mount(fd, afd, mntpt, flags, aname);
+ 	if(afd >= 0)
+--- a/sys/src/cmd/rc/code.c
++++ b/sys/src/cmd/rc/code.c
+@@ -530,7 +530,7 @@
+ 		if(p->f==Xappend || p->f==Xclose || p->f==Xread || p->f==Xwrite
+ 		|| p->f==Xrdwr
+ 		|| p->f==Xasync || p->f==Xbackq || p->f==Xcase || p->f==Xfalse
+-		|| p->f==Xfor || p->f==Xjump
++		|| p->f==Xfor || p->f==Xjump || p->f==Xif || p->f==Xifnot
+ 		|| p->f==Xsrcline
+ 		|| p->f==Xsubshell || p->f==Xtrue) p++;
+ 		else if(p->f==Xdup || p->f==Xpipefd) p+=2;
+--- a/sys/src/cmd/exportfs/exportsrv.c
++++ b/sys/src/cmd/exportfs/exportsrv.c
+@@ -482,7 +482,7 @@
+ 			return;
+ 
+ 		m = emallocz(sizeof(Proc));
+-		pid = rfork(RFPROC|RFMEM|RFNOWAIT);
++		pid = procfork((void(*)(void*))blockingslave, m, RFNOWAIT);
+ 		switch(pid) {
+ 		case -1:
+ 			reply(&f->work, &rhdr, Enoprocs);
+@@ -490,10 +490,6 @@
+ 			free(m);
+ 			return;
+ 
+-		case 0:
+-			blockingslave(m);
+-			_exits(0);
+-
+ 		default:
+ 			m->pid = pid;
+ 			m->next = Proclist;
+@@ -563,7 +559,7 @@
+ 	if(pipe(p) < 0)
+ 		return -1;
+ 
+-	switch(rfork(RFPROC|RFMEM|RFNOWAIT|RFNAMEG|RFFDG|RFREND)){
++	switch(rfork(RFPROC|RFNOWAIT|RFNAMEG|RFFDG|RFREND)){
+ 	case -1:
+ 		close(p[0]);
+ 		close(p[1]);

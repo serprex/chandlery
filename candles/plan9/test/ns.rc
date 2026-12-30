@@ -1,0 +1,19 @@
+mkdir a b c
+echo a >a/a; echo ax >a/x
+echo b >b/b; echo bx >b/x
+is 'rfork n; bind a c; ls c; cat c/x' c/a c/x ax
+is 'ls c' 
+is '@{rfork n; bind a c; bind -a b c; cat c/x; ls -p c}' ax a b x x
+is '@{rfork n; bind a c; bind -b b c; cat c/x; ls -p c}' bx a b x x
+is '@{rfork n; bind a c; unmount c; ls c}'
+is '@{rfork n; bind a c; bind -a b c; unmount b c; ls -p c}' a x
+is '@{rfork n; bind a/a b/b; cat b/b}; cat b/b' a b
+is '@{rfork n; bind a c; bind -ac b c; >c/new}; ls -p b; ls -p a' b new x a x
+is '@{rfork n; bind a c; bind -a b c; >c/new2}; ls -p b' '/rc/lib/rcmain:24 *eval*:1: > can''t create: c/new2: ''c/new2'' mounted directory forbids creation' b new x
+is '@{rfork n; bind '^`{pwd}^'/a /mnt; ns | grep mnt}' 'bind  '^`{pwd}^'/a /mnt '
+is 'cat ''#e/user''; echo' glenda
+is 'echo $objtype $cputype; ls -d /$objtype/bin/rc' 'wasm wasm' /wasm/bin/rc
+is '@{rfork n; unmount /bin; ls /}' '/rc/lib/rcmain:24 *eval*:1: ls: ''./ls'' file does not exist'
+is '@{rfork e; z=1; rc -c ''echo $z''}; echo $#z' 1 0
+# a server in /srv: a pipe that's posted there
+is 'echo hi | cat /fd/0; ls -d /srv' hi /srv

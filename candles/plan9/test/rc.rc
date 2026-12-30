@@ -1,0 +1,48 @@
+# lists
+x=(a b c)
+is 'echo $#x $x(2) $x(2-) $"x' '3 b b c a b c'
+is 'echo $x^z a^(1 2 3) $x^(1 2 3)' 'az bz cz a1 a2 a3 a1 b2 c3'
+is 'echo a^() b' '/rc/lib/rcmain:24 *eval*:1: null list in concatenation'
+is 'y=() echo $#y; y='''' echo $#y' 0 1
+is 'fn f { echo $#* $2 $*; shift; echo $1 }; f p q r' '3 q p q r' q
+# quotes & globs
+is 'echo ''it''''s'' "a"' 'it''s "a"'
+>b.c; >a.c; >.hid
+is 'echo *.c [ab].c ?.d [~a].c' 'a.c b.c a.c b.c ?.d b.c'
+is 'echo ''*''' '*'
+# flow
+is 'for(i in 1 2) echo $i' 1 2
+is 'if(~ abc a*c x) echo y; if not echo n' y
+is 'if(~ abc b* x) echo y; if not echo n' n
+is 'switch(foo.c){ case *.h; echo h; case *.b *.c; echo c; case *; echo no }' c
+is 'n=(); while(! ~ $#n 3) n=($n x); echo $n' 'x x x'
+is 'test -d / && echo a; test -f / || echo b; ! test -f / && echo c' a b c
+is 'eval ''v=1''; echo $v' 1
+is '@{x=1; cd /; pwd}; echo $x' / 'a b c'
+is '{echo a; echo b} | sed s/a/c/' c b
+# status
+is 'test -f /none; ~ $status '''' || echo $#status' 1
+is 'fn g { exit 3 }; @{g}; echo $status | sed ''s/.*: //'''  3
+ends 'test -d /' ''''''
+ends 'test -d / | test -f /' '*false'
+ends 'test -f / | test -f /' '*false''|''*false'
+ends 'nothing-like-it' '*''does not exist'''
+is 'rc -e -c ''test -f /; echo not here''; echo end' end
+is 'rc -c ''echo $1 $#*'' a b' 'a 2'
+# files
+is 'echo a >f; echo b >>f; cat f; cat <f | wc -l' a b '      2'
+is '{echo e >[1=2]; echo o} >[2]err; cat err' o e
+is '{echo e >[1=2]; echo o} >[2]/dev/null >[1]g; cat g' o
+is 'cat <{echo 1} <{echo 2}' 1 2
+is 'echo hi <>[3]f; cat f' hi a b
+is 'cat <<EOF
+a $x ''q'' $x^z
+EOF' 'a a b c ''q'' a b cz'
+is 'cat <<''EOF''
+a $x
+EOF' 'a $x'
+is '~ b `{echo a b} && echo in' in
+is 'whatis x; fn h { echo h }; whatis h; whatis cd' 'x=(a b c)' 'fn h {' '	echo h' '}' 'builtin cd'
+is 'e1=(p q); rc -c ''echo $#e1 $e1''' '2 p q'
+# notes: another shell gets one
+is 'rc -c ''fn sigterm { echo got it; exit }; echo -n term >/proc/$pid/note; echo not here''' 'got it'
