@@ -1,0 +1,9 @@
+too deep
+2432902008176640000 2d711642 b'hi'
+(42,)
+1024.0
+[1, 2, 3, 4, 5]
+1099511627776.75
+4
+b'HI19\n'
+CompletedProcess(args=['/bin/python3.13', '-c', 'print(6*7); exit(3)'], returncode=3, stdout=b'42\n', stderr=b'')

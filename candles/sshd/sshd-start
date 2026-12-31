@@ -1,0 +1,18 @@
+#!/bin/sh
+# sshd-start [OPTION ..]: runs sshd in front, with its log on stderr. The options are sshd's, as -p 22 or -o ListenAddress=127.0.0.1
+# What it lacks in /etc/ssh, or $SSHD_DIR, is made first: a host key & sshd_config. They're yours to change after that
+set -e
+dir=${SSHD_DIR:-/etc/ssh}
+mkdir -p "$dir"
+key=$dir/ssh_host_ed25519_key
+[ -f "$key" ] || ssh-keygen -q -t ed25519 -N '' -C waxos -f "$key"
+[ -f "$dir/sshd_config" ] || cat >"$dir/sshd_config" <<END
+Port 2222
+HostKey $key
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+Subsystem sftp /bin/sftp-server
+END
+# sshd starts itself again for each connection, so it wants its whole path
+exec /bin/sshd -D -e -f "$dir/sshd_config" "$@"

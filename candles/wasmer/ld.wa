@@ -1,0 +1,51 @@
+# ld file.. >program: waxos's linker, for a program whose data starts higher. See candle.sh
+include "layers/base/wasi.wa"
+memory ram 2
+export ram "memory"
+dataspan 0x18000 0x20000
+data t_thread "\x05waxos\x0athread_new"
+global top:i32
+func alloc:i32 n:i32
+	top ! if 0x20000 =top end
+	top let p
+	p n + 7 + -8 & =top
+	top 65535 + 16 >>u memory.size - let k
+	k 0 >s if k memory.grow -1 == if unreachable end end
+	p
+end
+include "layers/posix-c-dev/ld/link.wa"
+func linkerr text:i32
+	2 text puts
+	1 proc_exit
+end
+data s_main "__main\0"
+data s_start "_start\0"
+func _start
+	local i:i32 n:i32 p:i32
+	argbuf getargs drop
+	s_start linkneed
+	s_main linkneed
+	1 =i
+	while i argc <s do
+		i arg 0 open let fd
+		fd -1 == if i arg linkerr end
+		# files are at most this large
+		0x1000000 alloc =p
+		0 =n
+		loop $l
+			0 p n + i32.store
+			4 0x1000000 n - i32.store
+			fd 0 1 8 fd_read drop
+			n 8 i32.load + =n
+			8 i32.load br_if $l
+		end
+		p n + 7 + -8 & =top
+		i arg p n linkadd
+		fd fd_close drop
+		i 1 + =i
+	end
+	0 24 linkall =p
+	1 p 24 i32.load write drop
+end
+reserve argbuf 4096
+export _start

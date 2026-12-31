@@ -12,7 +12,7 @@
 #define EPFNOSUPPORT EAFNOSUPPORT
 int initgroups(const char *, gid_t);
 #define DISABLE_FD_PASSING 1
-// Only sshd wants these, so nothing here has them. test/sshd.c does
+// Only sshd wants these, which the candle of that has
 #define HAVE_OPENPTY 1
 struct termios;
 struct winsize;

@@ -1,0 +1,169 @@
+#!/bin/sh
+# wasmer runs programs made for WASI & WASIX, from https://wasmer.io or a file
+#   wasmer run [-e COMMAND] [--env NAME=VALUE] [--volume DIR:AT] PACKAGE [ARG ..]   as wasmer run syrusakbary/cowsay moo
+#   wasmer run [..] FILE.wasm [ARG ..]
+#   wasmer get PACKAGE ..   gets its newest, with those it needs. run keeps to what it got the first time
+#   wasmer ls               what's been got
+#   wasmer rm PACKAGE ..    forgets it
+# PACKAGE is NAMESPACE/NAME, or that with @VERSION, which can be as ^1.2 too
+# A program can reach all you can: files, the network, & other programs. Wasmer's own only lets it have what it's given
+# Packages are in $WASMER_DIR, else ~/.wasmer: names/ has the SHA-256 of what each name is, & packages/ that, unpacked by webc
+# The registry says what a package's SHA-256 is, & what doesn't have it isn't used
+set -e
+export LC_ALL=C
+die() { echo "wasmer: $*" >&2; exit 1; }
+usage() { sed -n '/^#   w/s/^# *//p' "$0" >&2; exit 2; }
+top=${WASMER_DIR:-$HOME/.wasmer}
+lib=/lib/wasmer/bin
+case $top in /*) ;; *) top=$PWD/$top ;; esac
+
+# sets name & want to those of package $1
+split() {
+	case $1 in *@*) name=${1%%@*} want=${1#*@} ;; *) name=$1 want=latest ;; esac
+	case $name in */*/* | /* | */ | .* | */.* | *[!A-Za-z0-9._/-]*) die "$1: not a package's name" ;; esac
+	case $name in */*) ;; *) die "$1: a package is named NAMESPACE/NAME" ;; esac
+	case $want in '' | *[!A-Za-z0-9.+^~*=,\<\>\ -]*) die "$1: not a version" ;; esac
+	named=$top/names/$name@$want
+}
+# the value of "$1" in the JSON it reads
+field() { tr ',{}' '\n\n\n' | sed -n 's/^ *"'"$1"'": *"\([^"]*\)".*/\1/p' | sed 1q; }
+
+# gets package $1, & those it needs
+get() {
+	split "$1"
+	case " $got " in *" $1 "*) return ;; esac
+	got="$got $1"
+	echo "wasmer: getting $1" >&2
+	[ "$want" = latest ] && q="getPackage(name:\\\"$name\\\"){lastVersion{version distribution(version:V3){webcDownloadUrl webcSha256Hash}}}" ||
+		q="getPackageVersion(name:\\\"$name\\\",version:\\\"$want\\\"){version distribution(version:V3){webcDownloadUrl webcSha256Hash}}"
+	said=$(curl -sSf -H 'content-type: application/json' --data-raw "{\"query\":\"{$q}\"}" https://registry.wasmer.io/graphql) || die "can't ask the registry"
+	url=$(echo "$said" | field webcDownloadUrl)
+	sum=$(echo "$said" | field webcSha256Hash)
+	version=$(echo "$said" | field version)
+	[ -n "$url" ] || die "$1: the registry has none"
+	case $url in https://*.wasmer.io/*) ;; *) die "$1: it's at $url, which isn't Wasmer's" ;; esac
+	case $sum in *[!0-9a-f]*) die "$1: its SHA-256 is wrong" ;; esac
+	[ ${#sum} = 64 ] || die "$1: the registry has no SHA-256 for it"
+	to=$top/packages/$sum
+	if [ ! -d "$to" ]; then
+		mkdir -p "$top/packages"
+		new=$top/packages/.new.$$
+		trap 'rm -rf "${new:?}" "${new:?}.webc"' EXIT
+		curl -sSfL -o "$new.webc" "$url" || die "can't get $url"
+		is=$(sha256 "$new.webc")
+		[ "${is%% *}" = "$sum" ] || die "$1: what $url gives isn't what the registry says"
+		$lib/webc "$new.webc" "$new" "$to" || die "$1: can't unpack it"
+		rm "$new.webc"
+		mv "$new" "$to"
+	fi
+	mkdir -p "${named%/*}"
+	echo "$sum $version" >"$named"
+	# in a sh of its own, as this changes name & the rest
+	while read -r x <&3; do
+		(get "$x") || exit 1
+		of=${x%%@*}
+		# commands that are a module of that one
+		for f in $(grep -l "^of $of\$" "$to"/bin/* 2>/dev/null); do
+			split "$x"
+			read -r sum version <"$named"
+			sed "/^of /d; s,^atom ,atom $top/packages/$sum/atoms/," "$f" >"$top/of.$$"
+			cat "$top/of.$$" >"$f"
+			rm "$top/of.$$"
+		done
+	done 3<"$to/uses"
+}
+# sets dir to where package $1 is
+find_it() {
+	split "$1"
+	[ -f "$named" ] || get "$1"
+	split "$1"
+	read -r sum version <"$named"
+	dir=$top/packages/$sum
+	[ -d "$dir" ] || { get "$1"; dir=$top/packages/$sum; }
+}
+# adds the commands of what package dir $1 needs to path, & its files to mounts
+needs() {
+	while read -r x; do
+		find_it "$x"
+		case ":$path:" in *":$dir/bin:"*) continue ;; esac
+		path=$path:$dir/bin
+		mounts="$mounts
+$(cat "$dir/mounts")"
+		echo "$dir"
+	done <"$1/uses" >/dev/null
+}
+
+[ $# -gt 0 ] || usage
+do=$1
+shift
+got=
+case $do in
+run)
+	command= volumes=
+	while [ $# -gt 0 ]; do
+		case $1 in
+		-e | --entrypoint | --command-name) [ $# -gt 1 ] || usage; command=$2; shift ;;
+		--env) [ $# -gt 1 ] || usage; case $2 in *=*) export "$2" ;; *) usage ;; esac; shift ;;
+		--volume | --mapdir)
+			[ $# -gt 1 ] || usage
+			case $2 in *:/*) ;; *) die "$2: this has to be DIR:AT, & AT starts with /" ;; esac
+			from=$(cd "${2%:*}" && pwd) || die "$2: no such dir"
+			volumes="$volumes
+volume ${2##*:} $from"
+			shift ;;
+		# it has all of these already
+		--net | --net=* | --dir=* | --enable-all) ;;
+		--dir) shift ;;
+		--) shift; break ;;
+		-*) usage ;;
+		*) break ;;
+		esac
+		shift
+	done
+	[ $# -gt 0 ] || usage
+	what=$1
+	shift
+	[ "${1-}" != -- ] || shift
+	if [ -f "$what" ]; then
+		[ -z "$volumes" ] || export WASIX_MOUNTS="$volumes"
+		exec $lib/wasix "$what" "$@"
+	fi
+	find_it "$what"
+	main=$dir
+	# the one it names, the one with its own name, or the only one
+	[ -n "$command" ] || read -r command <"$main/entry" || [ ! -f "$main/bin/${name#*/}" ] || command=${name#*/}
+	[ -n "$command" ] || {
+		set -- "$main"/bin/* -- "$@"
+		[ "$2" = -- ] && [ -f "$1" ] || die "$what has these, so say which with -e:" $(ls "$main/bin")
+		command=${1##*/}
+		shift 2
+	}
+	case $command in */*) die "$command: not a command" ;; esac
+	[ -f "$main/bin/$command" ] || die "$what has no $command, only" $(ls "$main/bin")
+	path=$main/bin mounts=$volumes
+	needs "$main"
+	export WASIX_MOUNTS="$mounts" PATH="$path:$PATH"
+	exec "$main/bin/$command" "$@"
+	;;
+get)
+	[ $# -gt 0 ] || usage
+	for p; do get "$p"; done
+	;;
+ls)
+	[ $# = 0 ] || usage
+	[ -d "$top/names" ] || exit 0
+	cd "$top/names"
+	for f in */*; do [ ! -f "$f" ] || { read -r sum version <"$f"; echo "$f $version"; }; done
+	;;
+rm)
+	[ $# -gt 0 ] || usage
+	for p; do
+		split "$p"
+		[ -f "$named" ] || die "$p isn't here"
+		read -r sum version <"$named"
+		rm "$named"
+		cat "$top"/names/*/* 2>/dev/null | grep -q "^$sum " || rm -rf "${top:?}/packages/${sum:?}"
+	done
+	;;
+*) usage ;;
+esac

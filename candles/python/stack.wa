@@ -1,0 +1,7 @@
+# The program goes on with its C stack elsewhere, from top down
+object
+import global sp:i32 "env" "__stack_pointer"
+func to top:i32
+	top =sp
+end
+export to "stack_to"

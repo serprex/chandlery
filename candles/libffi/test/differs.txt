@@ -1,0 +1,10 @@
+# Tests that fail, & why
+# c17 has no __attribute__((aligned))
+libffi.call/struct_overaligned
+libffi.closures/cls_struct_overaligned
+# or _Complex int, which is GNU's
+libffi.complex/cls_complex_int
+libffi.complex/complex_int
+libffi.complex/complex_int_small
+# it's for PowerPC
+libffi.complex/complex_longdouble_abi

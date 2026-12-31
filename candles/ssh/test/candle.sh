@@ -1,15 +1,7 @@
-# ssh & the others talk to an sshd, which is built here with what's in sshd.c
-tools="$tools posix-xsi port waxwing" wants=net
+# ssh & the others talk to the sshd candle
+tools="$tools sshd posix-xsi waxwing" wants=net
 build() {
 	t=$PWD
-	(
-		cd ..
-		. ./candle.sh
-		mkdir empty
-		prepare --with-privsep-user=root --with-privsep-path=/build/empty
-		cc -c -I . -I openbsd-compat -I openbsd-compat/include -I ../include -D HAVE_CONFIG_H -o waxos.o "$t/sshd.c"
-		make -j 8 LIBS=waxos.o sshd sshd-session sshd-auth sftp-server
-	) >log 2>&1 || { tail -n 30 log; exit 1; }
 	src=$t/../openssh-10.7p1
 	keys
 	serve
@@ -58,9 +50,7 @@ serve() {
 		PidFile none
 		PerSourcePenalties no
 		AgentSocketPath shared:/tmp
-		SshdSessionPath $src/sshd-session
-		SshdAuthPath $src/sshd-auth
-		Subsystem sftp $src/sftp-server
+		Subsystem sftp /bin/sftp-server
 		Ciphers $(ssh -Q cipher | paste -s -d , -)
 		KexAlgorithms $(ssh -Q kex | paste -s -d , -)
 		MACs $(ssh -Q mac | paste -s -d , -)
@@ -80,7 +70,7 @@ serve() {
 		ConnectTimeout 20
 	END
 	grep -v IdentityFile config >keyless
-	$src/sshd -D -e -f $t/sshd_config 2>sshd.log &
+	/bin/sshd -D -e -f $t/sshd_config 2>sshd.log &
 	server=$!
 	there grep -q listening sshd.log
 }

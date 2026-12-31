@@ -1,0 +1,15 @@
+f() { for i in 1 2 3; do (exit $i); echo "$1 $?"; done; }
+f x | cat
+# each of these is a setjmp
+i=0; while [ $i -lt 300 ]; do i=$((i + 1)); case $i in 299) continue ;; esac; eval 'x=$i'; done; echo $x
+trap 'echo usr' USR1; kill -USR1 $$; echo after
+trap 'echo bye' EXIT
+readonly r=1; (r=2; echo not here) 2>/dev/null; echo "r $r"
+sleep 0.1 & wait $!; echo waited $?
+read a b <<<"one two"; echo $b
+echo "$(echo abc | tr a-z A-Z)"
+cd /etc && pwd
+# coreutils is what the package needs, so this is that one's
+arch
+unset z; : ${z?gone}
+echo not here

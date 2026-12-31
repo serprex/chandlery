@@ -1,4 +1,4 @@
-# OpenSSH's programs, but its server: ssh, scp, sftp, ssh-keygen, ssh-agent, ssh-add & ssh-keyscan
+# OpenSSH's programs, but its server, which is the sshd candle: ssh, scp, sftp, ssh-keygen, ssh-agent, ssh-add & ssh-keyscan
 #   ssh-keygen                     makes a key. ~/.ssh/id_ed25519.pub is what goes in authorized_keys of a server
 #   ssh USER@HOST
 # It's built without OpenSSL, so keys are Ed25519, or that with ML-DSA. RSA & ECDSA keys don't work, nor do servers that have no other
@@ -7,13 +7,12 @@ version=10.7p2
 source='https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.7p2.tar.gz 16f91007ae0b9730bafaa2d5f2ecf085e03e815d2c4283c325b4bfbb20d12460'
 needs=posix
 tools='posix-xsi port'
-# test/ uses these too, to build sshd
 prepare() {
 	. /usr/lib/port.sh
 	# 10.7p2 is 10.7p1, by another name
 	cd openssh-10.7p1
 	CPPFLAGS=-I$PWD/../include port-configure --prefix=/usr --bindir=/bin --libexecdir=/bin --sysconfdir=/etc/ssh --with-pid-dir=/tmp \
-		--without-openssl --without-zlib --disable-pkcs11 --disable-security-key "$@"
+		--without-openssl --without-zlib --disable-pkcs11 --disable-security-key
 	cat ../waxos.h >>config.h
 	cat ../waxos.c >openbsd-compat/getrrsetbyname.c
 	# <sys/time.h> has a select too
