@@ -58,31 +58,31 @@ type faf func anyref funcref
 type refs array mut anyref
 
 # 32..48 digits for putdec, 64 results of calls, 128 fds for spawn
-const FDS 128
-const RES 64
-const MAXF 64
+const FDS=128
+const RES=64
+const MAXF=64
 # texts
 dataspan 256 4096
-const BUFSIZ 8192
+const BUFSIZ=8192
 # Lua's numbers in files are at most this long, like liolib.c's L_MAXLENNUM
-const MAXLENNUM 200
-# each file's slot, 32 bytes: fd, flags, vbuf, read pos, read len, write len, pid of a popen's command
-const FILES (BUF BUFLEN +)
-const RBUF (FILES 4096 +)
-const WBUF (RBUF 524288 +)
-const HEAP (WBUF 524288 +)
-const FL_USED 1
-const FL_R 2
-const FL_W 4
-const FL_SEEK 8
-const FL_OWN 16
-const VB_NO 0
-const VB_LINE 1
-const VB_FULL 2
-const EBADF 8
-const EINVAL 28
-const EMFILE 33
-const ESPIPE 70
+const MAXLENNUM=200
+# each file's slot
+layout file {
+	fd:i32
+	flags:i32	# FL_
+	vbuf:i32	# VB_
+	rpos:i32 rlen:i32
+	wlen:i32
+	pid:i32	# of a popen's command
+	4
+}
+const FILES=(BUF BUFLEN +)
+const RBUF=(FILES 4096 +)
+const WBUF=(RBUF 524288 +)
+const HEAP=(WBUF 524288 +)
+const FL_USED=1 FL_R=2 FL_W=4 FL_SEEK=8 FL_OWN=16
+const VB_NO= VB_LINE= VB_FULL=
+const EBADF=8 EINVAL=28 EMFILE=33 ESPIPE=70
 
 data S_OPEN "open\0"
 data S_POPEN "popen\0"
@@ -377,16 +377,10 @@ end
 
 ### files, like C's stdio: each has a buffer, & position is tracked here
 
-macro F_FD f { FILES @f 5 << + }
-macro F_FL f { FILES @f 5 << + 4 + }
-macro F_VB f { FILES @f 5 << + 8 + }
-macro F_RP f { FILES @f 5 << + 12 + }
-macro F_RL f { FILES @f 5 << + 16 + }
-macro F_WL f { FILES @f 5 << + 20 + }
-macro F_PID f { FILES @f 5 << + 24 + }
+macro slot f { FILES @f (file) * + as *file }
 macro rbuf f { RBUF @f 13 << + }
 macro wbuf f { WBUF @f 13 << + }
-macro has f fl { F_FL @f i32.load @fl & 0 != }
+macro has f fl { slot @f .flags @fl & 0 != }
 
 func ferr:i32 e:i32
 	e =err
@@ -403,29 +397,29 @@ end
 # these give 0, or -1 with err set
 func fflush:i32 f:i32
 	local r:i32
-	F_WL f i32.load ! if 0 return end
-	F_FD f i32.load wbuf f F_WL f i32.load fdwrite =r
-	F_WL f 0 i32.store
+	slot f .wlen ! if 0 return end
+	slot f .fd wbuf f slot f .wlen fdwrite =r
+	slot f 0 =.wlen
 	r
 end
 
 func flushall
 	local f:i32
 	for f MAXF do
-		F_FL f i32.load if f fflush drop end
+		slot f .flags if f fflush drop end
 	end
 end
 
 # forgets read ahead bytes, moving the file back to the first of them
 func dropread:i32 f:i32
 	local back:i32 e:i32
-	F_RL f i32.load F_RP f i32.load - =back
+	slot f .rlen slot f .rpos - =back
 	back 0 >s has f FL_SEEK & if
-		F_FD f i32.load i64.const 0 back i64.extend_i32_u i64.sub 1 RES fd_seek :=e
+		slot f .fd i64.const 0 back i64.extend_i32_u i64.sub 1 RES fd_seek :=e
 		if e ferr return end
 	end
-	F_RP f 0 i32.store
-	F_RL f 0 i32.store
+	slot f 0 =.rpos
+	slot f 0 =.rlen
 	0
 end
 
@@ -441,16 +435,16 @@ end
 func wready:i32 f:i32 n:i32
 	has f FL_W ! if EBADF ferr return end
 	f dropread if -1 return end
-	F_WL f i32.load n + BUFSIZ >u if f fflush return end
+	slot f .wlen n + BUFSIZ >u if f fflush return end
 	0
 end
 
 # n bytes were put at the end of what's in f's buffer
 func wrote:i32 f:i32 n:i32
 	local p:i32
-	wbuf f F_WL f i32.load + =p
-	F_WL f F_WL f i32.load n + i32.store
-	F_VB f i32.load VB_NO == F_VB f i32.load VB_LINE == p n hasnl & | if
+	wbuf f slot f .wlen + =p
+	slot f slot f .wlen n + =.wlen
+	slot f .vbuf VB_NO == slot f .vbuf VB_LINE == p n hasnl & | if
 		f fflush return
 	end
 	0
@@ -458,8 +452,8 @@ end
 
 func fwrite:i32 f:i32 p:i32 n:i32
 	f n wready if -1 return end
-	n BUFSIZ >=u if F_FD f i32.load p n fdwrite return end
-	wbuf f F_WL f i32.load + p n memory.copy
+	n BUFSIZ >=u if slot f .fd p n fdwrite return end
+	wbuf f slot f .wlen + p n memory.copy
 	f n wrote
 end
 
@@ -470,10 +464,10 @@ func fwritestr:i32 f:i32 v:eqref
 	f n wready if -1 return end
 	n BUFSIZ >=u if
 		v strget =n =p
-		F_FD f i32.load p n fdwrite return
+		slot f .fd p n fdwrite return
 	end
 	v xstrtomem call_ref fe_i =p
-	wbuf f F_WL f i32.load + p n memory.copy mem=memory,jitmem
+	wbuf f slot f .wlen + p n memory.copy mem=memory,jitmem
 	f n wrote
 end
 
@@ -482,31 +476,31 @@ func fill:i32 f:i32
 	local e:i32
 	has f FL_R ! if EBADF ferr return end
 	f fflush if -1 return end
-	F_RP f 0 i32.store
-	F_RL f 0 i32.store
+	slot f 0 =.rpos
+	slot f 0 =.rlen
 	0 rbuf f i32.store
 	4 BUFSIZ i32.store
-	F_FD f i32.load 0 1 8 fd_read :=e
+	slot f .fd 0 1 8 fd_read :=e
 	if e ferr return end
-	F_RL f 8 i32.load i32.store
+	slot f 8 i32.load =.rlen
 	8 i32.load 0 !=
 end
 
 # the next byte, -1 at end of file, -2 on an error
 func getc:i32 f:i32
 	local r:i32 p:i32
-	F_RP f i32.load F_RL f i32.load == if
+	slot f .rpos slot f .rlen == if
 		f fill :=r
 		! if -1 return end
 		r 0 <s if -2 return end
 	end
-	F_RP f i32.load =p
-	F_RP f p 1 + i32.store
+	slot f .rpos =p
+	slot f p 1 + =.rpos
 	rbuf f p + i32.load8_u
 end
 
 func ungetc f:i32 c:i32
-	c 0 >=s if F_RP f F_RP f i32.load 1 - i32.store end
+	c 0 >=s if slot f slot f .rpos 1 - =.rpos end
 end
 
 # The readers put what they read on the heap from top. They give 1 for a string,
@@ -524,16 +518,16 @@ func readn:i32 f:i32 n:i32
 	top =out
 	block $done
 	while top out - n <u do
-		F_RP f i32.load F_RL f i32.load == if
+		slot f .rpos slot f .rlen == if
 			f fill :=r
 			0 <s if -1 return end
 			r ! br_if $done
 		end
 		n top out - - =k
-		F_RL f i32.load F_RP f i32.load - =c
+		slot f .rlen slot f .rpos - =c
 		c k c k <u select =k
-		rbuf f F_RP f i32.load + k putn
-		F_RP f F_RP f i32.load k + i32.store
+		rbuf f slot f .rpos + k putn
+		slot f slot f .rpos k + =.rpos
 	end
 	end
 	top out !=
@@ -544,17 +538,17 @@ func readline:i32 f:i32 keep:i32
 	top =out
 	block $done
 	loop $l
-		F_RP f i32.load F_RL f i32.load == if
+		slot f .rpos slot f .rlen == if
 			f fill :=r
 			0 <s if -1 return end
 			r ! br_if $done
 		end
-		rbuf f F_RP f i32.load + =p
-		F_RL f i32.load F_RP f i32.load - =rest
+		rbuf f slot f .rpos + =p
+		slot f .rlen slot f .rpos - =rest
 		p p rest + 10 memchr p - =e
 		e rest <u =nl
 		p e keep nl & + putn
-		F_RP f F_RP f i32.load e nl + + i32.store
+		slot f slot f .rpos e nl + + =.rpos
 		nl ! br_if $l
 	end
 	end
@@ -564,8 +558,8 @@ end
 func readall:i32 f:i32
 	local r:i32
 	loop $l
-		rbuf f F_RP f i32.load + F_RL f i32.load F_RP f i32.load - putn
-		F_RP f F_RL f i32.load i32.store
+		rbuf f slot f .rpos + slot f .rlen slot f .rpos - putn
+		slot f slot f .rlen =.rpos
 		f fill :=r
 		0 <s if -1 return end
 		r br_if $l
@@ -635,7 +629,7 @@ func fseek:i64 f:i32 off:i64 whence:i32
 	has f FL_SEEK ! if ESPIPE ferr drop i64.const -1 return end
 	f fflush if i64.const -1 return end
 	f dropread if i64.const -1 return end
-	F_FD f i32.load off whence RES fd_seek :=e
+	slot f .fd off whence RES fd_seek :=e
 	if e ferr drop i64.const -1 return end
 	RES i64.load
 end
@@ -649,10 +643,10 @@ end
 func fclose:i32 f:i32
 	local r:i32 pid:i32
 	f fflush =r
-	has f FL_OWN if F_FD f i32.load fd_close drop end
-	F_PID f i32.load =pid
-	F_FL f 0 i32.store
-	F_PID f 0 i32.store
+	has f FL_OWN if slot f .fd fd_close drop end
+	slot f .pid =pid
+	slot f 0 =.flags
+	slot f 0 =.pid
 	pid if pid waitfor =cstat 2 return end
 	r if -1 return end
 	1
@@ -664,30 +658,32 @@ func newfile:i32 fd:i32 fl:i32
 	3 =f
 	block $free
 	while f MAXF <s do
-		F_FL f i32.load ! br_if $free
+		slot f .flags ! br_if $free
 		inc f
 	end
 	end
 	f MAXF >=s if fd fd_close drop EMFILE ferr return end
-	F_FD f fd i32.store
-	F_FL f fl FL_USED | i32.store
-	F_VB f VB_FULL i32.store
-	F_RP f 0 i32.store
-	F_RL f 0 i32.store
-	F_WL f 0 i32.store
-	F_PID f 0 i32.store
+	slot f let s
+	s fd =.fd
+	s fl FL_USED | =.flags
+	s VB_FULL =.vbuf
+	s 0 =.rpos
+	s 0 =.rlen
+	s 0 =.wlen
+	s 0 =.pid
 	fl FL_OWN & if
 		fd RES fd_filestat_get ! if
-			(RES 16 +) i32.load8_u 4 == if F_FL f F_FL f i32.load FL_SEEK | i32.store end
+			(RES 16 +) i32.load8_u 4 == if s s.flags FL_SEEK | =.flags end
 		end
 	end
 	f
 end
 
 func stdfile f:i32 fl:i32 vb:i32
-	F_FD f f i32.store
-	F_FL f fl FL_USED | i32.store
-	F_VB f vb i32.store
+	slot f let s
+	s f =.fd
+	s fl FL_USED | =.flags
+	s vb =.vbuf
 end
 
 # the stdin, stdout & stderr for sh
@@ -725,7 +721,7 @@ func popen:i32 p:i32 n:i32 w:i32
 	pid -1 == if f fd_close drop -1 return end
 	f FL_OWN FL_W FL_R w select | newfile :=f
 	-1 == if -1 return end
-	F_PID f pid i32.store
+	slot f pid =.pid
 	f
 end
 
@@ -859,7 +855,7 @@ func fileof:i32 i:i64
 	local f:i32
 	i i64.const 0 i64.ge_s i i64.const MAXF i64.lt_s & if
 		i i32.wrap_i64 =f
-		F_FL f i32.load if f return end
+		slot f .flags if f return end
 	end
 	EBADF ferr
 end
@@ -941,9 +937,9 @@ func host:eqref op:eqref a:eqref b:eqref
 		ai fileof :=f
 		0 <s if bad return end
 		f fflush if bad return end
-		F_VB f
+		slot f
 		VB_NO VB_LINE VB_FULL bp bn S_LINE opis select bp bn S_NO opis select
-		i32.store
+		=.vbuf
 		good return
 	end
 	opp opn S_ERRMSG opis if

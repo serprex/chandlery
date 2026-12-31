@@ -23,7 +23,7 @@ type fcomp func:eqref eqref eqref eqref i32 eqref eqref eqref
 
 # texts
 dataspan 256 4096
-const HEAP (BUF BUFLEN +)
+const HEAP=(BUF BUFLEN +)
 
 data M_LUAC "luac\0"
 data M_USAGE "usage: luac comp.wasm file.lua ..\n\0"
