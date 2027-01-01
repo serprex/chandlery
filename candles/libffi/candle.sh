@@ -3,7 +3,9 @@
 # It's for functions made by c17, as clang has another way to pass structs & varargs. A function with ... needs ffi_prep_cif_var.
 # Each list of types takes one of the about 4000 functions all programs together can make with wasm.h, & so does each closure there is at once.
 # A function called with other types than its own ends the program. ffi_try_call is ffi_call, but gives FFI_BAD_ARGTYPE then, & FFI_BAD_TYPEDEF when
-# there's no room for these types
+# there's no room for these types.
+# ffi_type has no unions. Give one the size & alignment it has, & as its only element its largest member, the first if there are more. The size is what
+# tells a union from a struct when all members are given, as ctypes does. A small struct with bit-fields looks like one of those, so it can't be passed
 version=3.8.3
 source='https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2'
 tools='posix-xsi posix-c-dev'

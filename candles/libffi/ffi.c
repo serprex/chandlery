@@ -1,5 +1,7 @@
 // libffi for what c17 makes. A wasm call has its types in the code, so there's a function for each list of types, made by wasm_func.
-// c17 has structs, unions & _Complex as an address, of a copy when it's a param. The place for one as result is the first param.
+// c17 has a struct or _Complex with no more than two numbers or pointers in all, its leaves, as each of those, also as result.
+// A union has those of its largest member, the first if there are more, unless that has gaps other members may use.
+// Other structs & unions are an address, of a copy when it's a param. The place for one as result is the first param.
 // What's in ... is the last param: the address of 8 bytes for each, or NULL
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +20,7 @@ int __table_more(int n), __table_share(int from);
 static void lock(void) { if (__take) __take(&__table_lock, 1); }
 static void unlock(void) { if (__take) __give(&__table_lock); }
 
-// what's in a param or result. The first of a list is the result, the rest params
+// what's in a param or result. The first of a list is the result, the rest params, & after them there's one more for a second result
 typedef union { int i; long long l; float f; double d; void *p; } Val;
 
 static int isagg(const ffi_type *t) { return t->type == FFI_TYPE_STRUCT || t->type == FFI_TYPE_COMPLEX; }
@@ -33,16 +35,78 @@ static int kind(const ffi_type *t) {
 	}
 	return 0;
 }
+typedef struct { const ffi_type *t[2]; size_t at[2]; } Leaves;
+static size_t rounded(size_t n, size_t to) { return (n + to - 1) / to * to; }
+// adds the leaves of t, which is at at, to the n there are. Gives how many there are then, or -1 when that's too many
+static int add(Leaves *l, int n, const ffi_type *t, size_t at) {
+	if (!isagg(t)) {
+		if (n == 2 || !kind(t)) return -1;
+		l->t[n] = t;
+		l->at[n] = at;
+		return n + 1;
+	}
+	if (t->type == FFI_TYPE_COMPLEX) {
+		const ffi_type *p = t->elements[0];
+		n = add(l, n, p, at);
+		return n < 0 ? n : add(l, n, p, at + p->size);
+	}
+	size_t off = 0;
+	const ffi_type *most = t->elements[0];
+	if (!most) return -1;
+	for (ffi_type **e = t->elements; *e; e++) {
+		off = rounded(off, (*e)->alignment) + (*e)->size;
+		if ((*e)->size > most->size) most = *e;
+	}
+	if (rounded(off, t->alignment) == t->size) {
+		off = 0;
+		for (ffi_type **e = t->elements; *e && n >= 0; e++) {
+			off = rounded(off, (*e)->alignment);
+			n = add(l, n, *e, at + off);
+			off += (*e)->size;
+		}
+		return n;
+	}
+	// A union has one element, its largest member, as libffi's docs have it. But ctypes gives all members, with the size of a union.
+	// It also has a pointer for a long array, but says how large the struct is
+	if (rounded(most->size, t->alignment) != t->size) return -1;
+	int was = n;
+	size_t bytes = 0;
+	n = add(l, n, most, at);
+	for (int i = was; i < n; i++) bytes += l->t[i]->size;
+	return bytes == most->size ? n : -1;
+}
+// How many leaves t is passed as, or 0 when it's one value: a number, or the address of a struct
+static int leaves(const ffi_type *t, Leaves *l) {
+	int n = isagg(t) ? add(l, 0, t, 0) : 0;
+	return n < 0 ? 0 : n;
+}
+static int isbig(const ffi_type *t) { Leaves l; return isagg(t) && !leaves(t, &l); }
 static int fixed(const ffi_cif *c) { return c->nfixed < 0 ? (int)c->nargs : c->nfixed; }
 // all params, with those for the result & ...
-static int params(const ffi_cif *c) { return isagg(c->rtype) + fixed(c) + (c->nfixed >= 0); }
+static int params(const ffi_cif *c) {
+	Leaves l;
+	int n = isbig(c->rtype) + (c->nfixed >= 0);
+	for (int i = 0; i < fixed(c); i++) {
+		int k = leaves(c->arg_types[i], &l);
+		n += k ? k : 1;
+	}
+	return n;
+}
+static char *kinds(const ffi_type *t, char *s) {
+	Leaves l;
+	int n = leaves(t, &l);
+	if (!n) *s++ = kind(t);
+	for (int i = 0; i < n; i++) *s++ = kind(l.t[i]);
+	return s;
+}
 // writes the types as wasm_func has them
 static void typed(const ffi_cif *c, char *s) {
-	if (isagg(c->rtype)) *s++ = 'i';
-	for (int i = 0; i < fixed(c); i++) *s++ = kind(c->arg_types[i]);
+	int big = isbig(c->rtype);
+	if (big) *s++ = 'i';
+	for (int i = 0; i < fixed(c); i++) s = kinds(c->arg_types[i], s);
 	if (c->nfixed >= 0) *s++ = 'i';
 	*s++ = '>';
-	if (!isagg(c->rtype) && c->rtype->type != FFI_TYPE_VOID) *s++ = kind(c->rtype);
+	if (!big && c->rtype->type != FFI_TYPE_VOID) s = kinds(c->rtype, s);
 	*s = 0;
 }
 
@@ -77,8 +141,10 @@ static void *caller(const ffi_cif *c) {
 	wasm_buf b = {0};
 	strcpy(types, "ii>i ");
 	typed(c, types + 5);
-	int k = types[5 + n + 1];
-	wasm_uint(&b, 0);
+	int k = types[5 + n + 1], k2 = k ? types[5 + n + 2] : 0;
+	// a local for the second result
+	wasm_uint(&b, k2 != 0);
+	if (k2) { wasm_uint(&b, 1); wasm_op(&b, k2 == 'i' ? 0x7f : k2 == 'l' ? 0x7e : k2 == 'f' ? 0x7d : 0x7c); }
 	wasm_op(&b, 0x02); wasm_op(&b, 0x40);         // block
 	get(&b, 0);
 	wasm_op(&b, 0xfc10); wasm_uint(&b, 0);        // table.size
@@ -89,11 +155,14 @@ static void *caller(const ffi_cif *c) {
 	wasm_op(&b, 0xfb14); wasm_int(&b, 1);         // ref.test
 	wasm_op(&b, 0x45);                            // i32.eqz
 	wasm_op(&b, 0x0d); wasm_uint(&b, 0);
+	if (k2) get(&b, 1);
 	if (k) get(&b, 1);
 	for (int i = 0; i < n; i++) { get(&b, 1); mem(&b, 0, types[5 + i], i + 1); }
 	get(&b, 0);
 	indirect(&b);
+	if (k2) { wasm_op(&b, 0x21); wasm_uint(&b, 2); }
 	if (k) mem(&b, 1, k, 0);
+	if (k2) { get(&b, 2); mem(&b, 1, k2, n + 1); }
 	num(&b, 1);
 	wasm_op(&b, 0x0f);                            // return
 	wasm_op(&b, 0x0b);
@@ -115,12 +184,17 @@ static void load(Val *v, const ffi_type *t, const void *p) {
 }
 
 ffi_status ffi_try_call(ffi_cif *c, void (*f)(void), void *result, void **args) {
-	int n = 1, nfixed = fixed(c), nva = c->nargs - nfixed;
-	Val v[params(c) + 1], va[nva + 1];
+	int n = 1, nfixed = fixed(c), nva = c->nargs - nfixed, last = params(c) + 1;
+	int big = isbig(c->rtype);
+	Val v[last + 1], va[nva + 1];
+	Leaves l;
 	if (!c->call && !(c->call = caller(c))) return FFI_BAD_TYPEDEF;
-	if (isagg(c->rtype)) v[n++].p = result ? result : alloca(c->rtype->size);
+	if (big) v[n++].p = result ? result : alloca(c->rtype->size);
 	for (unsigned i = 0; i < c->nargs; i++) {
 		const ffi_type *t = c->arg_types[i];
+		int k = (int)i < nfixed ? leaves(t, &l) : 0;
+		for (int j = 0; j < k; j++) load(&v[n++], l.t[j], (char *)args[i] + l.at[j]);
+		if (k) continue;
 		Val *to = (int)i < nfixed ? &v[n++] : &va[i - nfixed];
 		if (isagg(t)) {
 			char *p = alloca(t->size + t->alignment);
@@ -130,7 +204,10 @@ ffi_status ffi_try_call(ffi_cif *c, void (*f)(void), void *result, void **args) 
 	}
 	if (c->nfixed >= 0) v[n].p = nva ? va : NULL;
 	if (!c->call(f, v)) return FFI_BAD_ARGTYPE;
-	if (!result || isagg(c->rtype) || c->rtype->type == FFI_TYPE_VOID) return FFI_OK;
+	if (!result || big || c->rtype->type == FFI_TYPE_VOID) return FFI_OK;
+	int k = leaves(c->rtype, &l);
+	for (int j = 0; j < k; j++) memcpy((char *)result + l.at[j], &v[j ? last : 0], l.t[j]->size);
+	if (k) return FFI_OK;
 	// ints are given as a whole ffi_arg
 	if (kind(c->rtype) == 'i') {
 		load(v, c->rtype, &(int){ v->i });
@@ -147,7 +224,7 @@ void ffi_call(ffi_cif *c, void (*f)(void), void *result, void **args) {
 
 // Closures. The address of one is known before its types are, so it's a place in the table that's empty at first.
 // What goes there is a function that knows its Thunk. waxos can't take those back, so they're used again for the same types.
-// It stays there when its closure is freed, as with threads each change of the table costs time, & memory till the program ends
+// It stays there when its closure is freed, as with threads each change of the table costs time, & memory till the program ends.
 typedef struct Slot { struct Slot *next; int at; struct Thunk *t; } Slot;
 typedef struct Thunk { struct Thunk *next; ffi_closure *of; Slot *in; void *f; char types[]; } Thunk;
 static Thunk *thunks;
@@ -157,20 +234,31 @@ static Slot *spare;
 static void run(Thunk *t, Val *v) {
 	ffi_closure *o = t->of;
 	ffi_cif *c = o->cif;
-	int n = 1, nfixed = fixed(c);
+	int n = 1, nfixed = fixed(c), last = params(c) + 1;
 	void *args[c->nargs + 1];
-	void *result = isagg(c->rtype) ? v[n++].p : v;
-	Val *va = c->nfixed >= 0 ? v[n + nfixed].p : NULL;
+	Leaves l, lr;
+	int big = isbig(c->rtype), kr = leaves(c->rtype, &lr);
+	Val r[2] = {0};
+	void *result = big ? v[n++].p : kr ? r : v;
+	Val *va = c->nfixed >= 0 ? v[last - 1].p : NULL;
 	for (int i = 0; i < (int)c->nargs; i++) {
-		Val *a = i < nfixed ? &v[n + i] : &va[i - nfixed];
-		args[i] = isagg(c->arg_types[i]) ? a->p : a;
+		const ffi_type *t = c->arg_types[i];
+		int k = i < nfixed ? leaves(t, &l) : 0;
+		if (k) {
+			char *p = args[i] = alloca(t->size);
+			for (int j = 0; j < k; j++) memcpy(p + l.at[j], &v[n++], l.t[j]->size);
+			continue;
+		}
+		Val *a = i < nfixed ? &v[n++] : &va[i - nfixed];
+		args[i] = isagg(t) ? a->p : a;
 	}
 	o->fun(c, result, args, o->user_data);
+	for (int j = 0; j < kr; j++) load(&v[j ? last : 0], lr.t[j], (char *)result + lr.at[j]);
 	if (!isagg(c->rtype) && kind(c->rtype) == 'i') load(v, c->rtype, &(int){ v->i });
 }
 // one for closure o, whose place is s
 static Thunk *thunk(const ffi_cif *c, ffi_closure *o, Slot *s) {
-	int n = params(c), size = (n + 2) / 2 * 16;
+	int n = params(c), size = (n + 3) / 2 * 16;
 	char types[n + 8];
 	typed(c, types);
 	Thunk *was = s->t;
@@ -181,7 +269,7 @@ static Thunk *thunk(const ffi_cif *c, ffi_closure *o, Slot *s) {
 	Thunk *t = malloc(sizeof *t + n + 8);
 	if (!t) return NULL;
 	strcpy(t->types, types);
-	int k = types[n + 1];
+	int k = types[n + 1], k2 = k ? types[n + 2] : 0;
 	strcat(types, " ii>");
 	wasm_buf b = {0};
 	// a local, for the list on the stack
@@ -197,6 +285,7 @@ static Thunk *thunk(const ffi_cif *c, ffi_closure *o, Slot *s) {
 	num(&b, (int)run);
 	indirect(&b);
 	if (k) { get(&b, n); mem(&b, 0, k, 0); }
+	if (k2) { get(&b, n); mem(&b, 0, k2, n + 1); }
 	get(&b, n);
 	num(&b, size);
 	wasm_op(&b, 0x6a);

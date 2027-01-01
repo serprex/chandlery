@@ -22,6 +22,9 @@ if __name__ == '__main__':
     # it was never told that free gives nothing, & what abs gives can be ignored. Other wrong types are errors
     libc.malloc.restype = ctypes.c_void_p
     assert libc.free(ctypes.c_void_p(libc.malloc(9))) == 0
+    # a union by value, which is passed as its largest member
+    class Value(ctypes.Union): _fields_ = [("i", ctypes.c_int), ("p", ctypes.c_void_p)]
+    assert libc.sigqueue(os.getpid(), 0, Value(i=7)) == 0
     libc.abs.restype = None
     assert libc.abs(-1) is None
     libc.abs.restype = ctypes.c_double
